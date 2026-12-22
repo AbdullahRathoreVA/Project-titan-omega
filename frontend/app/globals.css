@@ -12,6 +12,14 @@ body {
   color: #cfe3ff;
 }
 
+/* A last line of defence for a screen size nobody tested: one element a few
+   pixels too wide must not make the whole cockpit slide sideways on a phone.
+   `clip`, not `hidden`, so position: sticky and the page's own vertical
+   scrolling keep working. */
+html {
+  overflow-x: clip;
+}
+
 /* iOS notch / home indicator. Measured on a real iPhone: the status bar sat
    directly on top of the welcome banner text and the milestone line was
    clipped off the top edge, because nothing in the stylesheet referenced

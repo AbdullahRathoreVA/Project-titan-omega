@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { adminFetch } from "@/lib/api";
+import { adminFetch, errorText } from "@/lib/api";
 import { isCustomer } from "@/lib/session";
 import {
   AlertTriangle, Building2, Euro, FileText, Loader2, Plus,
@@ -59,18 +59,6 @@ const SEV: Record<string, string> = {
 // Founder: /api/admin/*. Subscriber: /api/me/mine/*, their own businesses only.
 const api = adminFetch;
 
-/** The API answers errors as a sentence or as a verdict object (a plan limit,
- *  a rate limit). Either way the person gets a sentence. */
-function errorText(body: { detail?: unknown } | null, fallback: string): string {
-  const d = body?.detail;
-  if (typeof d === "string" && d) return d;
-  if (d && typeof d === "object") {
-    const v = d as { reason?: string; upgrade_gives?: string };
-    if (v.reason) return `${v.reason} ${v.upgrade_gives ?? ""}`.trim();
-  }
-  return fallback;
-}
-
 export default function ClientCommand() {
   // A subscriber manages their own businesses: no trials to extend, no portal
   // logins to hand out, and their plan (not a countdown) decides access.
@@ -81,6 +69,8 @@ export default function ClientCommand() {
   const [busy, setBusy] = useState<string>("");
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
+  // Why a button on a business row did nothing (a plan limit, a failed PDF).
+  const [rowErr, setRowErr] = useState("");
   const [form, setForm] = useState({
     business_name: "", username: "", password: "", website: "",
     instagram: "", industry: "Restaurant", city: "", country: "Germany",
@@ -112,9 +102,17 @@ export default function ClientCommand() {
 
   const runAudit = async (id: string) => {
     setBusy(id);
+    setRowErr("");
     try {
-      await api(`/admin/clients/${id}/seo`, { method: "POST" });
+      const r = await api(`/admin/clients/${id}/seo`, { method: "POST" });
+      // A plan limit answers 402 with the reason; say it, don't swallow it.
+      if (!r.ok) {
+        setRowErr(errorText(await r.json().catch(() => null), "The audit could not run."));
+        return;
+      }
       await load();
+    } catch {
+      setRowErr("The server did not answer. Try again in a moment.");
     } finally {
       setBusy("");
     }
@@ -131,17 +129,24 @@ export default function ClientCommand() {
   };
 
   const downloadPdf = async (c: Client) => {
-    // A plain link cannot carry the subscriber's token, so fetch and save.
+    // A plain link cannot carry a sign-in token (the founder's or the
+    // subscriber's), so fetch and save.
     setBusy(c.id);
+    setRowErr("");
     try {
       const r = await api(`/admin/clients/${c.id}/report.pdf`);
-      if (!r.ok) return;
+      if (!r.ok) {
+        setRowErr(errorText(await r.json().catch(() => null), "The report could not be generated."));
+        return;
+      }
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement("a");
       a.href = url;
       a.download = `${c.business_name.toLowerCase().replace(/\s+/g, "-").slice(0, 40)}-report.pdf`;
       a.click();
       URL.revokeObjectURL(url);
+    } catch {
+      setRowErr("The server did not answer. Try again in a moment.");
     } finally {
       setBusy("");
     }
@@ -179,15 +184,21 @@ export default function ClientCommand() {
         }
       : form;
     setBusy("new");
-    const r = await api("/admin/clients", { method: "POST", body: JSON.stringify(body) });
-    setBusy("");
-    if (!r.ok) {
-      setErr(errorText(await r.json().catch(() => null), "Could not add the business."));
-      return;
+    try {
+      const r = await api("/admin/clients", { method: "POST", body: JSON.stringify(body) });
+      if (!r.ok) {
+        setErr(errorText(await r.json().catch(() => null), "Could not add the business."));
+        return;
+      }
+      setForm({ ...form, business_name: "", username: "", password: "", website: "", instagram: "" });
+      setAdding(false);
+      load();
+    } catch {
+      // Without this the button stays on "Adding…" for good.
+      setErr("The server did not answer. Try again in a moment.");
+    } finally {
+      setBusy("");
     }
-    setForm({ ...form, business_name: "", username: "", password: "", website: "", instagram: "" });
-    setAdding(false);
-    load();
   };
 
   const kpi = (label: string, value: string | number, tone = "text-hud-amber") => (
@@ -333,8 +344,13 @@ export default function ClientCommand() {
       {/* clients */}
       <div className="rounded-xl border border-white/10 bg-black/30 p-4">
         <div className="mb-3 text-[10px] uppercase tracking-widest text-slate-500">
-          Clients
+          {customer ? "Your businesses" : "Clients"}
         </div>
+        {rowErr && (
+          <div role="alert" className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/5 px-3 py-2 text-[11px] text-rose-400">
+            {rowErr}
+          </div>
+        )}
         {!ov?.clients.length ? (
           <div className="py-8 text-center text-[12px] text-slate-500">
             {customer
@@ -392,24 +408,13 @@ export default function ClientCommand() {
                     )}
                     Audit
                   </button>
-                  {customer ? (
-                    <button
-                      disabled={busy === c.id}
-                      onClick={() => downloadPdf(c)}
-                      className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-hud-amber/50 hover:text-hud-amber disabled:opacity-40"
-                    >
-                      <FileText className="h-3 w-3" /> PDF
-                    </button>
-                  ) : (
-                    <a
-                      href={`/api/admin/clients/${c.id}/report.pdf`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-hud-amber/50 hover:text-hud-amber"
-                    >
-                      <FileText className="h-3 w-3" /> PDF
-                    </a>
-                  )}
+                  <button
+                    disabled={busy === c.id}
+                    onClick={() => downloadPdf(c)}
+                    className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-hud-amber/50 hover:text-hud-amber disabled:opacity-40"
+                  >
+                    <FileText className="h-3 w-3" /> PDF
+                  </button>
                   {!customer && (
                     <button
                       disabled={busy === c.id}

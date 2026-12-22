@@ -280,7 +280,8 @@ export default function ExecutiveCommand() {
               : "Operations · business intelligence · forecasting · what Titan learned"}
           </div>
         </div>
-        <div className="flex gap-2">
+        {/* Five buttons are wider than a small phone; they wrap, not scroll. */}
+        <div className="flex flex-wrap gap-2">
           {PERIODS.map((p) => (
             <button
               key={p}

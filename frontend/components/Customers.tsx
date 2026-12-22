@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { errorText } from "@/lib/api";
 import {
   AlertTriangle,
   Check,
@@ -113,8 +114,7 @@ async function send<T>(
     if (!r.ok) {
       let detail = `HTTP ${r.status}`;
       try {
-        const parsed = JSON.parse(text) as { detail?: string };
-        if (parsed.detail) detail = parsed.detail;
+        detail = errorText(JSON.parse(text), detail);
       } catch {
         /* a non-JSON error body: the status is all there is */
       }

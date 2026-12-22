@@ -15,6 +15,13 @@ const LABELS: [keyof RepurposePack, string][] = [
   ["shorts", "Shorts script"],
 ];
 
+// The languages the factory writes in; the backend holds the same list.
+const WRITE_IN: [string, string][] = [
+  ["en", "English"], ["ur", "اردو"], ["hi", "हिन्दी"], ["ar", "العربية"],
+  ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"], ["zh", "中文"],
+  ["ja", "日本語"], ["tr", "Türkçe"], ["pt", "Português"], ["ru", "Русский"],
+];
+
 // Content Repurposing Factory: one idea → six ready-to-publish pieces.
 // Every pack is also saved to Deliverables automatically.
 export function ContentFactory() {
@@ -22,13 +29,18 @@ export function ContentFactory() {
   const [pack, setPack] = useState<RepurposePack | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string>("blog");
+  // The language the six pieces are written in (engines/repurpose.LANGUAGES).
+  const [lang, setLang] = useState("en");
+  const [failed, setFailed] = useState(false);
 
   const run = async () => {
     if (!idea.trim() || busy) return;
     setBusy(true);
     try {
-      const res = await api.repurpose(idea);
+      setFailed(false);
+      const res = await api.repurpose(idea, lang);
       if (res) setPack(res);
+      else setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -44,7 +56,7 @@ export function ContentFactory() {
         <span className="hud-label">1 idea → 6 pieces · saved to Deliverables</span>
       </header>
       <div className="space-y-3 p-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             value={idea}
             onChange={(e) => setIdea(e.target.value)}
@@ -52,8 +64,18 @@ export function ContentFactory() {
             placeholder={isCustomer()
               ? "One idea (e.g. 'why our regulars keep coming back')"
               : "One idea (e.g. '5 AI resume mistakes students make')"}
-            className="flex-1 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-cyan/40 focus:outline-none"
+            className="min-w-0 flex-1 basis-40 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-cyan/40 focus:outline-none"
           />
+          <select
+            value={lang}
+            onChange={(e) => setLang(e.target.value)}
+            aria-label="Language to write in"
+            className="rounded-lg border border-edge bg-panel-2/60 px-2 py-1.5 text-xs text-slate-200 focus:border-hud-cyan/40 focus:outline-none"
+          >
+            {WRITE_IN.map(([code, name]) => (
+              <option key={code} value={code}>{name}</option>
+            ))}
+          </select>
           <button
             onClick={() => void run()}
             disabled={busy || !idea.trim()}
@@ -63,6 +85,13 @@ export function ContentFactory() {
             {busy ? "Producing…" : "Repurpose"}
           </button>
         </div>
+
+        {failed && (
+          <p className="text-[11px] text-hud-rose">
+            Nothing came back. Check your connection and try again; a call
+            that returns nothing is not counted against your plan.
+          </p>
+        )}
 
         {pack && (
           <>

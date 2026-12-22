@@ -15,6 +15,7 @@ export function FinanceCenter() {
   const [category, setCategory] = useState("tools");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saveErr, setSaveErr] = useState("");
 
   const refresh = useCallback(async () => {
     const [f, p] = await Promise.all([api.finance(), api.performance()]);
@@ -31,7 +32,13 @@ export function FinanceCenter() {
     if (!amt || amt <= 0 || busy) return;
     setBusy(true);
     try {
-      await api.logExpense(amt, category, note);
+      setSaveErr("");
+      const saved = await api.logExpense(amt, category, note);
+      if (!saved) {
+        // What was typed stays in the boxes.
+        setSaveErr("That expense was not saved. Check your connection and try again.");
+        return;
+      }
       setAmount("");
       setNote("");
       await refresh();
@@ -107,6 +114,7 @@ export function FinanceCenter() {
               <Plus className="h-3.5 w-3.5" /> Log expense
             </button>
           </div>
+          {saveErr && <p className="text-[11px] text-hud-rose">{saveErr}</p>}
 
           {(state?.expenses ?? []).length === 0 ? (
             <div className="py-5 text-center text-[11px] text-slate-600">

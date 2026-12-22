@@ -159,7 +159,14 @@ $('#go').onclick = async () => {
   const r = await fetch('/api/login', {method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({username: $('#u').value, password: $('#p').value})});
-  if (!r.ok) { $('#err').textContent = 'Wrong username or password.'; return; }
+  if (!r.ok) {
+    // 429 is the rate limit and 5xx the host; neither is a wrong password.
+    $('#err').textContent = r.status === 429
+      ? 'Too many attempts. Wait a few minutes and try again.'
+      : r.status >= 500 ? 'The server did not answer. Try again in a moment.'
+      : 'Wrong username or password.';
+    return;
+  }
   const d = await r.json();
   TOKEN = d.token || d.access_token;
   sessionStorage.setItem('titan_founder', TOKEN);
@@ -206,7 +213,11 @@ async function load() {
       return `<tr>
         <td><div class="biz">${esc(c.business_name)}</div>
             <div class="meta">${esc(c.industry||'')} ·
-            ${c.website ? `<a href="${esc(c.website)}" target="_blank">${esc(c.website.replace(/^https?:\/\//,''))}</a>` : 'no website'}
+            ${c.website
+              ? (/^https?:\/\//i.test(c.website)
+                  ? `<a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer">${esc(c.website.replace(/^https?:\/\//i,''))}</a>`
+                  : esc(c.website))
+              : 'no website'}
             ${c.instagram ? ' · @'+esc(c.instagram) : ''}</div></td>
         <td><span class="days ${cls}">${c.trial_days_left}</span>
             <span class="meta">days</span><br>
@@ -230,7 +241,25 @@ async function load() {
 async function act(b) {
   const id = b.dataset.id, a = b.dataset.a;
   const original = b.textContent;
-  if (a === 'pdf') { open('/api/admin/clients/' + id + '/report.pdf', '_blank'); return; }
+  if (a === 'pdf') {
+    // A new tab cannot carry the sign-in token, so fetch the file and save it.
+    b.textContent = '…';
+    try {
+      const r = await api('/admin/clients/' + id + '/report.pdf');
+      if (!r.ok) throw new Error();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await r.blob());
+      link.download = (b.dataset.n || 'client').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').slice(0, 40) + '-report.pdf';
+      link.click();
+      URL.revokeObjectURL(link.href);
+      b.textContent = original;
+    } catch (e) {
+      b.textContent = 'Failed';
+      setTimeout(() => { b.textContent = original; }, 2500);
+    }
+    return;
+  }
   if (a === 'del') {
     if (!confirm(`Delete ${b.dataset.n}? This removes their login and history permanently.`)) return;
     await api('/admin/clients/' + id, {method:'DELETE'});
@@ -265,7 +294,9 @@ $('#create').onclick = async () => {
   }
   const r = await api('/admin/clients', {method:'POST', body: JSON.stringify(body)});
   if (!r.ok) {
-    $('#cerr').textContent = (await r.json()).detail || 'Could not create client.';
+    const why = (await r.json().catch(() => ({}))).detail;
+    $('#cerr').textContent = typeof why === 'string' && why ? why
+      : 'Could not create client. Check every field and try again.';
     return;
   }
   ['f-name','f-user','f-pass','f-web','f-ig','f-ind','f-city','f-logo']

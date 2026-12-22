@@ -134,7 +134,10 @@ export function Universe({
     // push every control below the fold. Desktop keeps the larger size from `sm`
     // up.
     <div className="relative h-[52vh] min-h-[320px] overflow-hidden rounded-xl border border-edge/60 sm:h-[78vh] sm:min-h-[540px]">
-      <div className="absolute inset-0">
+      {/* `isolate`: the scene's floating labels carry a z-index in the
+          millions. Without their own stacking context they paint over
+          every dialog on the page. */}
+      <div className="absolute inset-0 isolate">
         <Boundary>
           <Scene
             metrics={metrics}

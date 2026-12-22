@@ -112,7 +112,7 @@ export function BootSequence({ onDone }: { onDone: () => void }) {
               transition={{ delay: 4.6, duration: 1.2 }}
               className="pointer-events-none absolute inset-x-0 bottom-16 text-center font-mono text-[11px] tracking-[0.35em] text-hud-cyan/70"
             >
-              TITAN FOUNDER AI · ALL SYSTEMS OPERATIONAL
+              TITAN OMEGA · ALL SYSTEMS OPERATIONAL
             </motion.div>
           )}
 

@@ -85,8 +85,17 @@ const CUSTOMER_TABS = new Set<string>([
   "telegram", "jobs",
 ]);
 
-export function CommandCenter() {
-  // Fixed for the life of the page: signing out reloads into the sign-in screen.
+export function CommandCenter({
+  onSignOut,
+  legacyGuest = false,
+}: {
+  /** Ends the session and returns to the sign-in screen (AuthGate owns it). */
+  onSignOut?: () => void;
+  /** A whole-deployment guest mode (TITAN_GUEST_MODE), not the demo account. */
+  legacyGuest?: boolean;
+} = {}) {
+  const signOutLabel = legacyGuest || isDemo() ? "Exit demo" : "Sign out";
+  // Fixed for the life of this mount: signing out unmounts the cockpit.
   const [customer] = useState(() => isCustomer());
   const [status, setStatus] = useState<EmpireStatus | null>(null);
   const [divisions, setDivisions] = useState<DivisionView[]>([]);
@@ -182,6 +191,14 @@ export function CommandCenter() {
     try {
       const res = await fetch(`${apiBase()}/status`, { cache: "no-store", headers: authHeaders() });
       isOnline = res.ok;
+      // The server no longer knows this session (it expired, or the account
+      // signed out elsewhere). Without this the cockpit would sit on zeros and
+      // "offline" until someone thought to reload; an outage answers 5xx or
+      // nothing at all and never lands here.
+      if (res.status === 401 && onSignOut) {
+        onSignOut();
+        return;
+      }
     } catch {
       isOnline = false;
     }
@@ -230,7 +247,7 @@ export function CommandCenter() {
     setNextPost(np);
     setExecutions(ex);
     setDecisions(dc);
-  }, [customer]);
+  }, [customer, onSignOut]);
 
   const refreshNextPost = useCallback(async () => {
     const np = await api.nextPost();
@@ -317,10 +334,19 @@ export function CommandCenter() {
 
   const intensity = frame?.intensity ?? 0.35;
   const mrr = liveStatus?.mrr ?? 0;
-  const mrrLabel = mrr === 0 ? "$0 — First order incoming" : money(mrr);
-  const mrrSub = customer
-    ? "revenue recorded in your workspace"
-    : mrr === 0 ? "Log your first order below" : "total earned · real revenue";
+  // The figure stays a figure: the hint for an empty ledger goes on the small
+  // line under it, where it fits, not into the headline number.
+  const mrrLabel = money(mrr);
+  const mrrSub = mrr === 0
+    ? customer ? "log your first sale to start" : "Log your first order below"
+    : customer ? "revenue recorded in your workspace" : "total earned · real revenue";
+  // A subscriber's workspace has no traffic source yet, so theirs is "not
+  // measured", never a zero that claims nobody visited.
+  const traffic = liveStatus?.traffic ?? 0;
+  const trafficValue = !liveStatus ? "—" : traffic === 0 ? (customer ? "—" : "0") : compact(traffic);
+  const trafficSub = traffic === 0
+    ? customer ? "visitors / mo · not measured yet" : "visitors / mo · connect analytics"
+    : "visitors / mo";
 
   return (
     <main className="mx-auto max-w-[1600px] px-3 py-4 sm:px-5">
@@ -339,6 +365,15 @@ export function CommandCenter() {
       {boot === "boot" && (
         <div className="fixed inset-0 z-[900] bg-[#020409]">
           <BootSequence onDone={finishBoot} />
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="absolute right-3 top-3 rounded border border-edge bg-black/70 px-3 py-1 font-mono text-[11px] tracking-wide text-slate-400 transition-colors hover:border-hud-cyan/40 hover:text-hud-cyan"
+            >
+              {signOutLabel}
+            </button>
+          )}
         </div>
       )}
       {/* During boot, hide the ENTIRE dashboard (display:none) so no WebGL
@@ -346,7 +381,13 @@ export function CommandCenter() {
           overlay. `contents` restores the exact layout once boot completes. */}
       <div className={boot === "done" ? "contents" : "hidden"}>
       {boot === "done" && <Background3D />}
-      <StatusBar status={liveStatus} online={online || live} intel={intel} />
+      <StatusBar
+        status={liveStatus}
+        online={online || live}
+        intel={intel}
+        onSignOut={onSignOut}
+        signOutLabel={signOutLabel}
+      />
       <ProgressStrip />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)]">
@@ -380,8 +421,8 @@ export function CommandCenter() {
             />
             <MetricCard
               label="Traffic"
-              value={liveStatus ? (liveStatus.traffic === 0 ? "0 — Connect analytics" : compact(liveStatus.traffic)) : "—"}
-              sub="visitors / mo"
+              value={trafficValue}
+              sub={trafficSub}
               icon={Globe2}
               accent="cyan"
             />
@@ -424,7 +465,7 @@ export function CommandCenter() {
               to run it for your own business.
             </div>
           )}
-          {customer && !isDemo() && (
+          {customer && !isDemo() && !hasBusiness && (
             <div className="rounded-lg border border-hud-cyan/30 bg-hud-cyan/5 px-4 py-3 text-xs text-hud-cyan">
               <span className="font-semibold">{displayName()} — your Titan workspace is live.</span>{" "}
               Every number here is yours and starts at zero. Add your first business to

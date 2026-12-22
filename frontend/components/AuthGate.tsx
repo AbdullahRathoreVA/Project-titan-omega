@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { LogOut } from "lucide-react";
 import { api, getToken, setToken, verifyCustomer, verifyToken } from "@/lib/api";
 import { getCustomerToken, setCustomerToken } from "@/lib/session";
 import { Login } from "./Login";
@@ -175,30 +174,25 @@ export function AuthGate() {
     );
   }
   const signOut = () => {
+    // End the subscriber session on the server too, so a token left in a
+    // browser backup or a copied request stops working. Best effort: signing
+    // out must work offline, and the demo account's token is refused here by
+    // design.
+    const account = getCustomerToken();
+    if (account) {
+      void fetch("/api/account/logout", {
+        method: "POST",
+        headers: { "X-Account-Token": account },
+        keepalive: true,
+      }).catch(() => undefined);
+    }
     setToken(null);
     setCustomerToken(null);
     markGuest(false);
     setState("login");
   };
 
-  return (
-    <>
-      <div className="fixed right-3 top-3 z-[999] flex items-center gap-2">
-        {guest && (
-          <span className="rounded border border-hud-violet/40 bg-black/70 px-3 py-1 font-mono text-[11px] tracking-wide text-hud-violet">
-            DEMO · read-only · sample data
-          </span>
-        )}
-        <button
-          onClick={signOut}
-          title={guest ? "Exit the demo and sign in" : "Sign out"}
-          className="flex items-center gap-1.5 rounded border border-edge bg-black/70 px-3 py-1 font-mono text-[11px] tracking-wide text-slate-400 transition-colors hover:border-hud-cyan/40 hover:text-hud-cyan"
-        >
-          <LogOut className="h-3 w-3" />
-          {guest ? "Exit demo" : "Sign out"}
-        </button>
-      </div>
-      <CommandCenter />
-    </>
-  );
+  // The cockpit places the Sign out button itself (in its header, and over the
+  // boot screen), so it never floats on top of the figures.
+  return <CommandCenter onSignOut={signOut} legacyGuest={guest} />;
 }

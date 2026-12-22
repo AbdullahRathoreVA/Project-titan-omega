@@ -73,7 +73,10 @@ export function AICity({
     <div className="panel relative h-[72vh] min-h-[500px] overflow-hidden">
       <AgentDetailModal agent={agentSel} onClose={() => setAgentSel(null)} />
 
-      <div className="absolute inset-0">
+      {/* `isolate`: the scene's floating labels carry a z-index in the
+          millions. Without their own stacking context they paint over
+          every dialog on the page. */}
+      <div className="absolute inset-0 isolate">
         <Boundary>
           <City3D
             divisions={divisions}

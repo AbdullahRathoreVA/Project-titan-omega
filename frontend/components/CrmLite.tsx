@@ -65,6 +65,9 @@ export function CrmLite() {
   const [query, setQuery] = useState("");
   const [finding, setFinding] = useState(false);
   const [found, setFound] = useState<DiscoverResult | null>(null);
+  // A save or search the server did not accept; shown where it was asked for.
+  const [findErr, setFindErr] = useState("");
+  const [addErr, setAddErr] = useState("");
 
   const refresh = useCallback(async () => {
     setState(await api.leads());
@@ -78,9 +81,13 @@ export function CrmLite() {
     if (finding || query.trim().length < 3) return;
     setFinding(true);
     setFound(null);
+    setFindErr("");
     try {
       const res = await api.discoverLeads(query.trim());
       setFound(res);
+      if (!res) {
+        setFindErr("The search did not finish. It is limited per hour and can time out — try again in a few minutes.");
+      }
       await refresh();
     } finally {
       setFinding(false);
@@ -91,7 +98,13 @@ export function CrmLite() {
     if (!name.trim() || busy) return;
     setBusy(true);
     try {
-      await api.createLead(name, source, contact, "");
+      setAddErr("");
+      const saved = await api.createLead(name, source, contact, "");
+      if (!saved) {
+        // What was typed stays in the boxes.
+        setAddErr("That lead was not saved. Check your connection and try again.");
+        return;
+      }
       setName("");
       setContact("");
       await refresh();
@@ -154,6 +167,7 @@ export function CrmLite() {
             the first three sites it finds and drafts outreach from the real
             findings — it never sends anything.
           </p>
+          {findErr && <p className="text-[11px] text-hud-rose">{findErr}</p>}
           {found && (
             <div
               className={`rounded-lg border px-3 py-2 text-[11px] ${
@@ -289,6 +303,7 @@ export function CrmLite() {
               <Plus className="h-3.5 w-3.5" /> Add lead
             </button>
           </div>
+          {addErr && <p className="text-[11px] text-hud-rose">{addErr}</p>}
 
           {(state?.items ?? []).length === 0 ? (
             <div className="py-5 text-center text-[11px] text-slate-600">

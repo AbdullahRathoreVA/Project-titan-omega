@@ -318,7 +318,14 @@ $('#go').onclick = async () => {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({username: $('#u').value, password: $('#p').value}),
   });
-  if (!r.ok) { $('#err').textContent = 'Wrong username or password.'; return; }
+  if (!r.ok) {
+    // 429 is the rate limit and 5xx the host; neither is a wrong password.
+    $('#err').textContent = r.status === 429
+      ? 'Too many attempts. Wait a few minutes and try again.'
+      : r.status >= 500 ? 'The server did not answer. Try again in a moment.'
+      : 'Wrong username or password.';
+    return;
+  }
   const d = await r.json();
   TOKEN = d.token; sessionStorage.setItem('client_token', TOKEN);
   boot();

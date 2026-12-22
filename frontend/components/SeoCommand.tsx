@@ -16,7 +16,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { adminFetch } from "@/lib/api";
+import { adminFetch, errorText } from "@/lib/api";
+import { isCustomer } from "@/lib/session";
 import {
   Activity, AlertTriangle, Check, Copy, Gavel, Globe2, Loader2,
   MapPin, RefreshCw, Search, Sparkles, TrendingDown, TrendingUp,
@@ -147,6 +148,8 @@ function Bar({ dim }: { dim: LocalDim }) {
 }
 
 export default function SeoCommand() {
+  // A subscriber audits their own businesses; "clients" is the founder's word.
+  const [customer] = useState(() => isCustomer());
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [detail, setDetail] = useState<ClientRow | null>(null);
@@ -210,7 +213,9 @@ export default function SeoCommand() {
     try {
       const r = await api(`/admin/clients/${selected}/seo`, { method: "POST" });
       if (!r.ok) {
-        setErr("The audit request failed. Check the site is reachable.");
+        // A plan limit (402) is not a site fault; the server says which it is.
+        setErr(errorText(await r.json().catch(() => null),
+          "The audit request failed. Check the site is reachable."));
         return;
       }
       await loadDetail(selected);
@@ -227,10 +232,7 @@ export default function SeoCommand() {
     try {
       const r = await api(`/admin/clients/${selected}/watch`, { method: "POST" });
       if (!r.ok) {
-        setErr(
-          ((await r.json()) as { detail?: string }).detail ||
-            "Could not run the check.",
-        );
+        setErr(errorText(await r.json().catch(() => null), "Could not run the check."));
         return;
       }
       const data = (await r.json()) as { changes: WatchChange[]; first_run: boolean };
@@ -298,7 +300,7 @@ export default function SeoCommand() {
             <Search className="h-4 w-4 text-hud-cyan" /> SEO COMMAND
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            Technical · local · legal — measured from the live site, per client
+            Technical · local · legal — measured from the live site, per {customer ? "business" : "client"}
           </div>
         </div>
         <div className="flex gap-2">
@@ -338,7 +340,9 @@ export default function SeoCommand() {
       {/* client picker */}
       {clients.length === 0 ? (
         <div className="rounded-xl border border-white/10 bg-black/30 py-10 text-center text-[12px] text-slate-500">
-          No clients yet. Onboard one in the Clients tab, then audit it here.
+          {customer
+            ? "No businesses yet. Add one in the Clients tab, then audit it here."
+            : "No clients yet. Onboard one in the Clients tab, then audit it here."}
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">

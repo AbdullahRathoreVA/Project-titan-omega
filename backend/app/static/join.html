@@ -16,8 +16,9 @@
   no business logic of its own. Plan limits and prices are fetched, never
   hardcoded, so this page always matches what the server enforces.
 
-  The account token lives in sessionStorage, not localStorage: it dies with the
-  tab. This page is often opened on a shared or borrowed machine.
+  Signing up or signing in here also signs the browser in to the cockpit at /
+  (lib/session.ts reads the same key), so the wizard ends in the customer's own
+  cockpit, not at a second sign-in box. The cockpit's Sign out clears it.
 -->
 <style>
   :root{--void:#05070d;--panel:#0a0e1a;--panel2:#0d1322;--edge:#16203a;
@@ -71,10 +72,11 @@
   .plan .pp span{font-size:11px;color:var(--mut);font-weight:400}
   .plan .pl{font-size:11px;color:var(--mut);line-height:1.45}
 
-  button.go{width:100%;font:inherit;font-size:14.5px;font-weight:600;padding:12px;
-        border-radius:10px;border:1px solid rgba(34,211,238,.45);
+  button.go,a.go{width:100%;font:inherit;font-size:14.5px;font-weight:600;padding:12px;
+        border-radius:10px;border:1px solid rgba(34,211,238,.45);box-sizing:border-box;
         background:rgba(34,211,238,.12);color:var(--cyan);cursor:pointer}
-  button.go:hover{background:rgba(34,211,238,.2)}
+  a.go{display:block}
+  button.go:hover,a.go:hover{background:rgba(34,211,238,.2)}
   button.go[disabled]{opacity:.45;cursor:not-allowed}
   button.ghost{font:inherit;font-size:13px;padding:9px 16px;border-radius:9px;
         border:1px solid var(--edge);background:transparent;color:var(--mut);cursor:pointer}
@@ -118,11 +120,12 @@
 <div class="wrap">
   <header>
     <div class="mark">TITAN OMEGA</div>
-    <h1>Your first audit, in under a minute</h1>
+    <h1>Your own AI command centre, ready in a minute</h1>
     <p class="sub">
-      Create an account, add your business, and Titan runs a full technical, local
-      and legal check on your site — then hands you the report. The free tier
-      includes the legal findings in full.
+      Create an account and your private cockpit opens: leads and CRM,
+      content, voice in 12 languages, finance and a market war room. Add your
+      website and Titan also checks it for SEO and legal risk. Free to start,
+      no card needed.
     </p>
   </header>
 
@@ -212,6 +215,9 @@
     </div>
 
     <button class="go" id="btnOnboard">Add business and run the audit</button>
+    <p class="hint" style="margin:12px 0 0;text-align:center">
+      <a href="/" id="skipToCockpit">Skip for now and open my cockpit</a>
+    </p>
     <div class="msg" id="m2"></div>
   </section>
 
@@ -221,8 +227,9 @@
     <p class="hint" id="r-site"></p>
     <div id="r-body"></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:20px">
-      <button class="go" id="r-portal" style="flex:1 1 200px">Open your dashboard</button>
+      <a class="go" id="r-cockpit" style="text-decoration:none;text-align:center;flex:1 1 200px" href="/">Open your cockpit</a>
       <a class="go" id="r-pdf" style="text-decoration:none;text-align:center;flex:1 1 200px" href="#">Download the PDF report</a>
+      <button class="ghost" id="r-portal">Client portal for this business</button>
       <button class="ghost" id="r-another">Add another business</button>
     </div>
     <div class="msg" id="m3"></div>
@@ -251,6 +258,19 @@
     el.textContent = text;
   }
   function clear(el) { el.className = "msg"; el.textContent = ""; }
+
+  // One place that records a signed-in session. The cockpit at / reads
+  // `titan_customer`, so writing it here is what lets "Open your cockpit" open
+  // the customer's own workspace instead of the sign-in page. A profile left
+  // by an earlier session (the demo's, say) is dropped; the cockpit reads the
+  // real one from /api/account when it loads.
+  function rememberSession(token) {
+    try { sessionStorage.setItem("titan_account", token); } catch (e) {}
+    try {
+      localStorage.setItem("titan_customer", token);
+      localStorage.removeItem("titan_customer_profile");
+    } catch (e) {}
+  }
 
   // The API answers errors in three shapes: a sentence, a rate-limit verdict
   // object, and FastAPI's list of validation errors. Turn all three into a
@@ -426,6 +446,7 @@
           return;
         }
         TOKEN = saved;
+        rememberSession(TOKEN);
         step(2);
         // A returning customer already has businesses. Pick the first so
         // "Open your dashboard" works without making them onboard again.
@@ -597,9 +618,7 @@
       }
       var data = await lr.json();
       TOKEN = data.token;
-      // sessionStorage, not localStorage — this page gets opened on shared
-      // machines and the token should die with the tab.
-      try { sessionStorage.setItem("titan_account", TOKEN); } catch (e) {}
+      rememberSession(TOKEN);
       step(2);
       // A paid plan chosen here only applies once it's paid for: the account
       // stays Free until Paddle confirms. Open the checkout now so they aren't
@@ -665,7 +684,10 @@
     var a = res.audit;
     $("r-title").textContent = c.business_name || "Your audit";
     $("r-site").textContent = c.website || "No website given.";
-    $("r-pdf").href = res.report_url || "#";
+    // A returning customer's business comes from the list, which carries no
+    // report link, so build it from the business id.
+    $("r-pdf").href = res.report_url ||
+      (c.id ? "/api/account/clients/" + encodeURIComponent(c.id) + "/report.pdf" : "#");
 
     var body = $("r-body");
     body.innerHTML = "";
@@ -676,13 +698,13 @@
       return;
     }
     if (a.skipped) {
-      body.innerHTML = '<p class="hint">' + (a.reason || "Audit skipped.") + " " +
-        (a.upgrade_gives || "") + '</p>';
+      body.innerHTML = '<p class="hint">' + esc(a.reason || "Audit skipped.") + " " +
+        esc(a.upgrade_gives || "") + '</p>';
       return;
     }
     if (!a.ok) {
       body.innerHTML = '<p class="hint">Titan could not reach that site: ' +
-        (a.error || "unknown error") + '. Check the address and try again — a ' +
+        esc(a.error || "unknown error") + '. Check the address and try again — a ' +
         'score is not being guessed here.</p>';
       return;
     }
@@ -691,8 +713,8 @@
     var tone = s >= 80 ? "good" : s >= 60 ? "mid" : "bad";
     var head = document.createElement("div");
     head.className = "score";
-    head.innerHTML = '<span class="n ' + tone + '">' + s + '</span>' +
-                     '<span class="g">grade ' + (a.grade || "—") + '</span>';
+    head.innerHTML = '<span class="n ' + tone + '">' + esc(s) + '</span>' +
+                     '<span class="g">grade ' + esc(a.grade || "—") + '</span>';
     body.appendChild(head);
 
     var findings = a.findings || [];
@@ -710,8 +732,11 @@
       findings.slice(0, 8).forEach(function (f) {
         var d = document.createElement("div");
         d.className = "finding";
-        d.innerHTML = '<span class="sev ' + (f.severity || "info") + '">' +
-          (f.severity || "info") + '</span><span>' + (f.title || f.id) + '</span>';
+        // A finding's title can quote the audited page's own markup, so it is
+        // text, never HTML: a hostile site must not run script on this page.
+        var sev = String(f.severity || "info").replace(/[^a-z]/gi, "");
+        d.innerHTML = '<span class="sev ' + sev + '">' + sev +
+          '</span><span>' + esc(f.title || f.id) + '</span>';
         body.appendChild(d);
       });
       if (findings.length > 8) {
@@ -724,8 +749,9 @@
     }
   }
 
-  // Opens the customer's dashboard, so the wizard leads somewhere after the
-  // first audit.
+  // The wizard ends in the cockpit (the r-cockpit link). This button opens the
+  // smaller client portal for one business, the page a customer can hand to
+  // the owner of that business.
   $("r-portal").addEventListener("click", async function () {
     var btn = $("r-portal");
     if (!CID) { say($("m3"), "Add a business first."); return; }
@@ -735,14 +761,14 @@
       var r = await fetch("/api/account/clients/" + encodeURIComponent(CID) + "/portal", {
         method: "POST", headers: { "X-Account-Token": TOKEN }
       });
-      if (!r.ok) throw new Error("Could not open your dashboard.");
+      if (!r.ok) throw new Error("Could not open the client portal.");
       var d = await r.json();
       sessionStorage.setItem("client_token", d.token);
       window.location.href = "/portal";
     } catch (err) {
       say($("m3"), String(err.message || err));
       btn.disabled = false;
-      btn.textContent = "Open your dashboard";
+      btn.textContent = "Client portal for this business";
     }
   });
 

@@ -100,6 +100,32 @@ export function adminFetch(path: string, init: RequestInit = {}): Promise<Respon
 }
 
 /**
+ * The API answers an error three ways: a sentence, a verdict object (a plan
+ * or rate limit, carrying a `reason`), and FastAPI's list of validation
+ * errors. Putting the raw `detail` on screen crashes React when it is not a
+ * string, so every screen turns it into a sentence here.
+ */
+export function errorText(body: unknown, fallback: string): string {
+  const d = (body as { detail?: unknown } | null)?.detail;
+  if (typeof d === "string" && d) return d;
+  if (Array.isArray(d)) {
+    const first = d[0] as { msg?: unknown; loc?: unknown } | undefined;
+    if (typeof first?.msg !== "string" || !first.msg) return fallback;
+    const loc = Array.isArray(first.loc) ? first.loc : [];
+    const field = String(loc[loc.length - 1] ?? "");
+    return field && field !== "body" ? `${field}: ${first.msg}` : first.msg;
+  }
+  if (d && typeof d === "object") {
+    const v = d as { reason?: unknown; upgrade_gives?: unknown };
+    if (typeof v.reason === "string" && v.reason) {
+      const gives = typeof v.upgrade_gives === "string" ? v.upgrade_gives : "";
+      return `${v.reason} ${gives}`.trim();
+    }
+  }
+  return fallback;
+}
+
+/**
  * The answer to "is this session good?". `unreachable` means the host didn't
  * answer (Hugging Face's proxy fails in bursts), which says nothing about the
  * session - so it must never sign anyone out.

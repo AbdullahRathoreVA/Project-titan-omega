@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, FileText, Sparkles } from "lucide-react";
 import type { Deliverable } from "@/lib/types";
 import { timeAgo } from "@/lib/format";
+import { isCustomer } from "@/lib/session";
 
 export function Deliverables({ items }: { items: Deliverable[] }) {
   const [openId, setOpenId] = useState<string | null>(null);
@@ -22,9 +23,21 @@ export function Deliverables({ items }: { items: Deliverable[] }) {
       <div className="scroll-thin flex-1 space-y-2 overflow-y-auto p-3">
         {items.length === 0 && (
           <p className="px-1 py-6 text-center text-xs text-slate-500">
-            No artifacts yet. Hit{" "}
-            <span className="text-hud-emerald">Execute</span> on an opportunity and an
-            agent will draft something real for you.
+            {isCustomer() ? (
+              // A subscriber has no opportunity radar; theirs come from the
+              // Content Factory and the War Room.
+              <>
+                Nothing here yet. Run an idea through the{" "}
+                <span className="text-hud-emerald">Content Factory</span> below, or
+                a scan in the War Room, and what Titan writes is kept here.
+              </>
+            ) : (
+              <>
+                No artifacts yet. Hit{" "}
+                <span className="text-hud-emerald">Execute</span> on an opportunity and an
+                agent will draft something real for you.
+              </>
+            )}
           </p>
         )}
 
