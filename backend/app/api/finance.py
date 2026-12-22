@@ -239,8 +239,12 @@ def discover_leads(req: LeadDiscover, request: Request) -> dict:
     -> create CRM records -> audit the first few sites -> draft outreach citing
     what was found. Nothing is sent to anyone.
     """
-    from ..core import crm, ratelimit
+    from ..core import billing, crm, ratelimit
     from ..engines import outreach, prospecting
+
+    allowed = billing.allows(_owner() or "", "lead_finder")
+    if not allowed["allowed"]:
+        raise HTTPException(status_code=402, detail=allowed)
 
     # Lead discovery spends Tavily quota, so it's rate-limited per caller.
     verdict = ratelimit.check("discover", _owner() or ratelimit.identity_for(request))
@@ -316,13 +320,16 @@ def research_lead(lead_id: str, req: LeadResearch | None = None) -> dict:
 
     Returns a draft. Nothing is sent to anyone.
     """
-    from ..core import crm
+    from ..core import billing as _plans, crm
     from ..engines import outreach
 
     try:
         lead = crm.require_owned(_leads(), lead_id, _owner())
     except crm.NotYours:
         raise HTTPException(status_code=404, detail="Lead not found")
+    allowed = _plans.allows(_owner() or "", "lead_finder")
+    if not allowed["allowed"]:
+        raise HTTPException(status_code=402, detail=allowed)
 
     # Research crawls the lead's site: the same work as an audit, so a
     # subscriber's is limited and charged like one. Without this a plan at its

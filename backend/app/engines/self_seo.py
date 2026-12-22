@@ -96,6 +96,46 @@ def robots_txt() -> str:
     )
 
 
+def llms_txt() -> str:
+    """A plain description of the product for AI answer engines (llms.txt).
+
+    Written from the plan table, so the prices an assistant quotes are the
+    prices charged. It leads with what the product is, not with one feature.
+    """
+    from ..core import billing
+    lines = [
+        "# Titan Omega",
+        "",
+        "> Your AI business command centre. One cockpit that finds leads and "
+        "drafts outreach, writes posts, answers by voice in 12 languages, "
+        "scans the market, tracks revenue, and watches a website for SEO and "
+        "legal risk.",
+        "",
+        "Every subscriber gets a private workspace: their own businesses, "
+        "leads, finance and content. Titan drafts and reports; it does not "
+        "post, send or change a website without the owner's approval.",
+        "",
+        "## Plans",
+        "",
+    ]
+    for key in billing.ORDER:
+        plan = billing.PLANS[key]
+        price = "free" if not plan.price_usd else f"${plan.price_usd:.0f}/month"
+        lines.append(f"- {plan.name} ({price}): " + "; ".join(plan.features))
+    lines += [
+        "",
+        "## Pages",
+        "",
+        f"- [Start free]({SITE}/join)",
+        f"- [Pricing]({SITE}/pricing)",
+        f"- [Terms]({SITE}/terms)",
+        f"- [Privacy]({SITE}/privacy)",
+        f"- [Refund policy]({SITE}/refunds)",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def structured_data() -> dict:
     """JSON-LD for the product itself.
 

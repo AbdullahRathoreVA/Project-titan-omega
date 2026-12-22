@@ -214,8 +214,11 @@ def test_no_customer_route_ever_shows_founder_data(customer, monkeypatch):
     including ones added later, and any founder canary in any body fails the
     suite.
     """
-    from app.core import api_adapters, clients, cockpit_scope, voice_sessions as vs
+    from app.core import (api_adapters, billing, clients, cockpit_scope,
+                          voice_sessions as vs)
     client, token, _ = customer
+    # On the top plan, so no route is skipped for being a plan above theirs.
+    billing.set_plan("cust@example.com", "agency", subscription_id="granted:test")
     # The two live public-data routes would otherwise call out to the internet.
     monkeypatch.setattr(api_adapters, "exchange_rates", lambda *a, **k: {"ok": True})
     monkeypatch.setattr(api_adapters, "weather_for_place", lambda *a, **k: {"ok": True})
@@ -389,8 +392,9 @@ def test_the_pdf_report_downloads_from_join_and_from_the_cockpit(customer):
     """Both doors share one PDF builder; make sure /join's download still works
     through it.
     """
-    from app.core import clients
+    from app.core import billing, clients
     client, token, _ = customer
+    billing.set_plan("cust@example.com", "student", subscription_id="granted:test")
     own = _make_client("Report Co", owner="cust@example.com")
     try:
         for path in (f"/api/account/clients/{own}/report.pdf",

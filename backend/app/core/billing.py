@@ -126,7 +126,7 @@ PLANS: dict[str, Plan] = {
             "Everything in Student",
             "10 businesses",
             "Sites re-checked around the clock, regressions flagged",
-            "Lead funnel and CRM",
+            "Lead finder: real prospects, researched, with a first message",
         )),
     "enterprise": Plan(
         "enterprise", "Enterprise", 20.0,
@@ -159,6 +159,78 @@ PLANS: dict[str, Plan] = {
 }
 
 ORDER = ("free", "student", "individual", "enterprise", "agency")
+
+# What a plan unlocks besides bigger numbers: the lowest plan that includes
+# each feature. These are the lines the price list sells, so each one has to
+# be refused below its plan - a feature every plan gets is not something a
+# higher plan can be sold on. Anything not named here is on every plan.
+FEATURE_PLAN = {
+    "pdf": "student",
+    "languages": "student",
+    "monitoring": "individual",
+    "lead_finder": "individual",
+    "logo": "agency",
+}
+_FEATURE_COMES = {
+    "pdf": "PDF reports come",
+    "languages": "Content in languages other than English comes",
+    "monitoring": "Around-the-clock monitoring comes",
+    "lead_finder": "The lead finder comes",
+    "logo": "Putting a client's own logo on their portal and reports comes",
+}
+
+
+def features_for(plan_key: str) -> dict:
+    """Which gated features a plan includes."""
+    at = ORDER.index(plan_key if plan_key in PLANS else "free")
+    return {f: at >= ORDER.index(need) for f, need in FEATURE_PLAN.items()}
+
+
+def allows(email: str, feature: str) -> dict:
+    """May this subscriber use a feature their plan may not include?
+
+    Never a bare boolean: a refusal names the plan that has it and its price.
+    The founder (no email) and the read-only demo account are not on a plan.
+    """
+    need = FEATURE_PLAN.get(feature)
+    if not need or not email or is_demo(email):
+        return {"allowed": True}
+    with _lock:
+        acct = _accounts.get(email)
+        have = acct["plan"] if acct else "free"
+    if ORDER.index(have) >= ORDER.index(need):
+        return {"allowed": True}
+    plan = PLANS[need]
+    return {
+        "allowed": False,
+        "feature": feature,
+        "reason": (f"{_FEATURE_COMES[feature]} with the {plan.name} "
+                   f"plan and above. You are on {PLANS[have].name}."),
+        "upgrade_to": need,
+        "upgrade_gives": f"{plan.name} is ${plan.price_usd:.0f}/month.",
+    }
+
+
+def allows_client(client_id: str, feature: str) -> dict:
+    """The same question for a business: its owner's plan decides. A business
+    the founder manages has no owner and is not on a plan.
+    """
+    from . import tenancy
+    return allows(tenancy.owner_of(client_id) or "", feature)
+
+
+# The Student plan is sold at a quarter of the next one, on the buyer being a
+# student. Titan can't inspect an enrolment letter, so it checks what it can:
+# that the account's address belongs to a school or university. Everyone else
+# is told how to get the plan switched on by hand.
+_ACADEMIC = __import__("re").compile(
+    r"(\.edu|\.edu\.[a-z]{2,3}|\.ac\.[a-z]{2,3}|\.sch\.[a-z]{2,3}"
+    r"|\.k12\.[a-z.]{2,10}|\.university|\.college|\.school)$")
+
+
+def is_student_email(email: str) -> bool:
+    host = (email or "").strip().lower().rpartition("@")[2]
+    return bool(host and _ACADEMIC.search("." + host))
 
 
 def plans() -> dict:
@@ -988,6 +1060,12 @@ def checkout(email: str, plan_key: str) -> dict:
     if plan_key not in PLANS or plan_key == "free":
         raise ValueError("Choose a paid plan.")
     plan = PLANS[plan_key]
+    if plan_key == "student" and not is_student_email(email):
+        raise ValueError(
+            "The Student plan is for students: sign up with your school or "
+            "university address (for example one ending in .edu or .ac.uk). "
+            "If your school does not give you one, send proof of enrolment "
+            "through the Contact link and the plan is switched on for you.")
 
     # Paddle first: it's the processor verified to onboard a Pakistan seller,
     # and processor_name() already prefers it.

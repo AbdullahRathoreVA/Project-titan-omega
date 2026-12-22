@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import os
 import time
 from contextlib import asynccontextmanager
@@ -374,6 +375,14 @@ def robots():
     return Response(content=self_seo.robots_txt(), media_type="text/plain")
 
 
+@app.get("/llms.txt", include_in_schema=False)
+def llms():
+    """What Titan is, for the AI assistants people now ask instead of searching."""
+    from .engines import self_seo
+    return Response(content=self_seo.llms_txt(),
+                    media_type="text/plain; charset=utf-8")
+
+
 @app.get("/sitemap.xml", include_in_schema=False)
 def sitemap():
     """Titan's audit flags a missing sitemap on client sites, so its own site
@@ -648,7 +657,10 @@ async def auth_guard(request: Request, call_next):
             # Automation (Make.com) can authenticate with the webhook secret instead.
             secret = request.headers.get("x-webhook-secret", "")
             expected = os.getenv("TITAN_WEBHOOK_SECRET")
-            if not (expected and secret == expected):
+            # compare_digest: `==` returns sooner the earlier two strings
+            # differ, which lets a caller time their way to the secret.
+            if not (expected and hmac.compare_digest(
+                    secret.encode(), expected.encode())):
                 return JSONResponse({"detail": "Authentication required"}, status_code=401)
     return await call_next(request)
 

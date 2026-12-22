@@ -101,6 +101,21 @@ def _grade_color(score: int):
     return GREEN if score >= 75 else (AMBER if score >= 50 else RED)
 
 
+def _logo_bytes(url: str) -> Optional[bytes]:
+    """The logo image, or None. A subscriber chooses this address, so it is
+    fetched like any other address a customer types: public hosts only, every
+    redirect checked, and nothing but a reasonably sized image accepted.
+    """
+    import httpx
+    from ..core import safe_fetch
+    with httpx.Client(timeout=8, follow_redirects=False) as c:
+        r = safe_fetch.checked_request(c.get, url)
+    kind = r.headers.get("content-type", "")
+    if r.status_code != 200 or not kind.startswith("image/"):
+        return None
+    return r.content if len(r.content) <= 2_000_000 else None
+
+
 def build(client: dict, seo: dict, *, social: Optional[dict] = None,
           agency: str = "Titan Omega") -> bytes:
     """Render the report. Returns PDF bytes; never raises on missing fields."""
@@ -123,9 +138,9 @@ def build(client: dict, seo: dict, *, social: Optional[dict] = None,
     logo = client.get("logo_url") or ""
     if logo.startswith(("http://", "https://")):
         try:
-            import urllib.request
-            with urllib.request.urlopen(logo, timeout=8) as r:
-                F.append(Image(io.BytesIO(r.read()), width=32 * mm, height=32 * mm,
+            picture = _logo_bytes(logo)
+            if picture:
+                F.append(Image(io.BytesIO(picture), width=32 * mm, height=32 * mm,
                                kind="proportional"))
                 F.append(Spacer(1, 6 * mm))
         except Exception:

@@ -156,8 +156,8 @@ def setup_guide(provider: str = "wordpress") -> dict:
         },
         "steps": [
             "Sign in to your WordPress admin (usually yoursite.com/wp-admin). "
-            "If you cannot, see 'if_you_cannot_sign_in_to_wordpress' above - "
-            "your hosting account can open it without the WordPress password.",
+            "If you cannot, your hosting account can open it without the "
+            "WordPress password - see 'If you cannot sign in to WordPress'.",
             "Hover 'Users' in the left menu and click 'Profile'.",
             "Scroll to the bottom, to the 'Application Passwords' section.",
             "In 'New Application Password Name' type: Titan Omega",

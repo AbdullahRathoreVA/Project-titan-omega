@@ -33,6 +33,7 @@ LIMITS: dict[str, tuple[int, int]] = {
     "discover": (20, 3600),     # lead discovery burns Tavily quota
     "org": (10, 3600),          # an organisation is a permanent record
     "warroom": (10, 3600),      # a subscriber's scan/debate: web search + AI calls
+    "checkout": (20, 3600),     # each one opens a transaction at the processor
 }
 
 # Can be switched off for tests: a suite that creates dozens of accounts would

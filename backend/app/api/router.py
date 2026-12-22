@@ -1758,6 +1758,9 @@ def business_report_pdf(cid: str, email: str) -> Response:
     no audit yet gets one here, and it's charged like any other.
     """
     from ..core import analytics, billing
+    allowed = billing.allows(email, "pdf")
+    if not allowed["allowed"]:
+        raise HTTPException(status_code=402, detail=allowed)
     analytics.record(email, analytics.DOWNLOADED_REPORT, client_id=cid)
     rec = clients.get(cid)
     if not rec:
@@ -2003,6 +2006,9 @@ def account_usage(x_account_token: Optional[str] = Header(None)) -> dict:
         "plan": acct.get("plan"),
         "usage": acct.get("usage"),
         "limits": acct.get("limits"),
+        # Which of the plan-only features this plan includes, so the cockpit
+        # can say "comes with Student" before a click is refused.
+        "features": billing.features_for(acct.get("plan") or "free"),
         "period_start": acct.get("period_start"),
         # Shows the meter is actually pointed at this request.
         "billed_to": quota.current() or None,
@@ -2102,10 +2108,13 @@ def checkout(plan_key: str,
     Titan never handles a card number or completes a payment on anyone's
     behalf; this returns an approval target the customer opens themselves.
     """
-    from ..core import billing
+    from ..core import billing, ratelimit
     email = billing.resolve(x_account_token or "")
     if not email:
         raise HTTPException(status_code=401, detail="Sign in first")
+    limited = ratelimit.check("checkout", email)
+    if not limited["allowed"]:
+        raise HTTPException(status_code=429, detail=limited)
     from ..core import analytics
     analytics.record(email, analytics.OPENED_CHECKOUT, plan=plan_key)
     try:
@@ -2983,6 +2992,14 @@ def client_report_pdf(x_client_token: Optional[str] = Header(None)):
     """The PDF the client downloads."""
     cid = _client_from_header(x_client_token)
     rec = clients.get(cid) or {}
+    # The portal belongs to a business; whether it carries a PDF is decided by
+    # the plan of the subscriber who manages it.
+    from ..core import billing
+    allowed = billing.allows_client(cid, "pdf")
+    if not allowed["allowed"]:
+        raise HTTPException(status_code=402, detail=(
+            "The PDF report is not part of the plan this business is managed "
+            "on. Ask whoever set up your portal."))
     # From the audit on file when there is one: the watch refreshes it every
     # few hours, and a crawl per click would let a portal login hammer a site.
     seo = rec.get("last_audit") or client_seo.audit(

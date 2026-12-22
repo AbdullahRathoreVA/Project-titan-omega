@@ -50,6 +50,11 @@ def two_customers(monkeypatch, tmp_path):
     ratelimit.reset()
 
 
+def _plan(email: str, plan: str) -> None:
+    from app.core import billing
+    billing.set_plan(email, plan, subscription_id="granted:test")
+
+
 def _business(owner: str, name: str = "Test Co", website: str = "") -> str:
     import secrets
     from app.core import billing, clients
@@ -268,6 +273,7 @@ def test_a_pdf_download_is_built_from_the_audit_on_file(two_customers, monkeypat
     from app.core import clients
     from app.engines import client_seo
     client, alice, _ = two_customers
+    _plan("alice@example.com", "student")
     cid = _business("alice@example.com", website="https://example.com")
     crawls = []
     monkeypatch.setattr(client_seo, "audit", lambda *a, **k: crawls.append(a) or {
@@ -288,6 +294,7 @@ def test_a_pdf_downloads_for_a_business_named_in_any_script(two_customers):
     whole download with a 500."""
     from app.core import clients
     client, alice, _ = two_customers
+    _plan("alice@example.com", "student")
     cid = _business("alice@example.com", name="لاہور بیکری")
     try:
         r = client.get(f"/api/me/mine/clients/{cid}/report.pdf", headers=alice)
@@ -309,8 +316,11 @@ def test_researching_a_lead_spends_an_audit(two_customers, monkeypatch):
         "ok": False, "reason": "stubbed", "website": "https://lead.example"})
     lead = client.post("/api/me/leads", headers=alice, json={
         "name": "Lead Co", "contact": "https://lead.example"}).json()
-    allowed = billing.PLANS["free"].audits_per_month
-    for _ in range(allowed):
+    _plan("alice@example.com", "individual")
+    allowed = billing.PLANS["individual"].audits_per_month
+    # All but two of the month's audits are already spent.
+    billing.consume("alice@example.com", "audits", allowed - 2)
+    for _ in range(2):
         assert client.post(f"/api/me/leads/{lead['id']}/research",
                            headers=alice, json={}).status_code == 200
     over = client.post(f"/api/me/leads/{lead['id']}/research", headers=alice, json={})
@@ -588,3 +598,375 @@ def test_nothing_slides_sideways_on_a_small_phone():
     assert "min-w-0 flex-1 basis-40" in factory
     css = _read(_FRONTEND / "app" / "globals.css")
     assert re.search(r"html\s*\{\s*overflow-x:\s*clip;", css)
+
+
+# -- a plan is what its price list says, and no more --------------------------
+
+
+def test_a_pdf_report_needs_the_plan_that_sells_it(two_customers):
+    from app.core import clients
+    client, alice, _ = two_customers
+    cid = _business("alice@example.com")
+    try:
+        for door in (f"/api/me/mine/clients/{cid}/report.pdf",
+                     f"/api/account/clients/{cid}/report.pdf"):
+            refused = client.get(door, headers=alice)
+            assert refused.status_code == 402, door
+            said = refused.json()["detail"]
+            assert "Student" in said["reason"] and said["upgrade_to"] == "student"
+        _plan("alice@example.com", "student")
+        assert client.get(f"/api/me/mine/clients/{cid}/report.pdf",
+                          headers=alice).status_code == 200
+    finally:
+        clients.delete_client(cid)
+
+
+def test_a_business_portal_follows_its_owners_plan():
+    """The founder's own clients are on no plan and keep their PDF."""
+    from app.core import billing
+    billing.reset()
+    try:
+        billing.signup("owner@example.com", "password123")
+        assert not billing.allows_client("cl_nobody_owns_this", "pdf").get("reason")
+        billing.attach_client("owner@example.com", "cl_owned")
+        assert billing.allows_client("cl_owned", "pdf")["allowed"] is False
+        _plan("owner@example.com", "student")
+        assert billing.allows_client("cl_owned", "pdf")["allowed"] is True
+    finally:
+        billing.reset()
+
+
+def test_a_portal_pdf_follows_the_plan_the_business_is_managed_on(two_customers):
+    import secrets
+    from app.core import billing, clients
+    client, _, _ = two_customers
+    secret = secrets.token_urlsafe(12)
+    rec = clients.create_client(business_name="Portal Co", username="u-portal-co",
+                                password=secret, website="", industry="retail",
+                                city="", country="Pakistan")
+    cid = rec["id"]
+    clients.update_raw(cid, last_audit={"ok": True, "score": 70, "grade": "C",
+                                        "findings": [], "pages": []})
+    billing.attach_client("alice@example.com", cid)
+    try:
+        portal = {"X-Client-Token": clients.authenticate("u-portal-co", secret)}
+        refused = client.get("/api/client/report.pdf", headers=portal)
+        assert refused.status_code == 402
+        assert "plan this business is managed on" in refused.json()["detail"]
+        _plan("alice@example.com", "student")
+        ok = client.get("/api/client/report.pdf", headers=portal)
+        assert ok.status_code == 200 and ok.content.startswith(b"%PDF")
+    finally:
+        clients.delete_client(cid)
+
+
+def test_monitoring_is_for_the_plan_that_sells_it(two_customers, monkeypatch):
+    from app.core import clients
+    from app.engines import client_watch
+    client, alice, _ = two_customers
+    monkeypatch.setattr(client_watch, "check_client", lambda cid: {"ok": True})
+    theirs = _business("alice@example.com", website="https://example.com")
+    founders = clients.create_client(
+        business_name="Founder Managed", username="u-founder-managed",
+        password="a-long-password-1", website="https://example.org",
+        industry="retail", city="", country="Pakistan")["id"]
+    try:
+        _plan("alice@example.com", "student")
+        refused = client.post(f"/api/me/mine/clients/{theirs}/watch", headers=alice)
+        assert refused.status_code == 402
+        assert refused.json()["detail"]["upgrade_to"] == "individual"
+        # The background cycle leaves it alone too, and still checks a
+        # business the founder manages himself.
+        due = client_watch.due(interval=0)
+        assert theirs not in due and founders in due
+
+        _plan("alice@example.com", "individual")
+        assert client.post(f"/api/me/mine/clients/{theirs}/watch",
+                           headers=alice).status_code == 200
+        assert theirs in client_watch.due(interval=0)
+    finally:
+        clients.delete_client(theirs)
+        clients.delete_client(founders)
+
+
+def test_the_lead_finder_is_for_the_plan_that_sells_it(two_customers, monkeypatch):
+    from app.engines import prospecting
+    client, alice, _ = two_customers
+    monkeypatch.setattr(prospecting, "discover", lambda *a, **k: {
+        "candidates": [], "rejected": {}, "reason": "stubbed"})
+    ask = {"query": "bakeries in Lahore", "limit": 3, "research": False}
+    _plan("alice@example.com", "student")
+    refused = client.post("/api/me/leads/discover", headers=alice, json=ask)
+    assert refused.status_code == 402
+    assert refused.json()["detail"]["upgrade_to"] == "individual"
+    # Adding a lead by hand is on every plan; researching it is the finder's work.
+    made = client.post("/api/me/leads", headers=alice, json={"name": "By Hand"})
+    assert made.status_code == 200
+    held = client.post(f"/api/me/leads/{made.json()['id']}/research",
+                       headers=alice, json={})
+    assert held.status_code == 402
+    assert held.json()["detail"]["feature"] == "lead_finder"
+    _plan("alice@example.com", "individual")
+    assert client.post("/api/me/leads/discover", headers=alice,
+                       json=ask).status_code == 200
+
+
+def test_other_languages_are_for_the_plan_that_sells_them(two_customers, monkeypatch):
+    from app.core import llm
+    client, alice, _ = two_customers
+    monkeypatch.setattr(llm, "complete", lambda *a, **k: None)
+    english = client.post("/api/me/content/repurpose", headers=alice,
+                          json={"idea": "opening a second shop", "lang": "en"})
+    assert english.status_code == 200
+    urdu = client.post("/api/me/content/repurpose", headers=alice,
+                       json={"idea": "opening a second shop", "lang": "ur"})
+    assert urdu.status_code == 402
+    assert urdu.json()["detail"]["upgrade_to"] == "student"
+    _plan("alice@example.com", "student")
+    assert client.post("/api/me/content/repurpose", headers=alice, json={
+        "idea": "opening a second shop", "lang": "ur"}).status_code == 200
+
+
+def test_an_agency_sets_its_clients_logo_itself(two_customers, monkeypatch):
+    """The Agency plan sells this line; only the founder could set it."""
+    from app.core import clients, safe_fetch
+    client, alice, bob = two_customers
+    cid = _business("alice@example.com")
+    path = f"/api/me/mine/clients/{cid}/logo"
+    try:
+        _plan("alice@example.com", "enterprise")
+        refused = client.post(path, headers=alice,
+                              json={"logo_url": "https://cdn.example.com/a.png"})
+        assert refused.status_code == 402
+        assert refused.json()["detail"]["upgrade_to"] == "agency"
+
+        _plan("alice@example.com", "agency")
+        # Somebody else's business is not theirs to brand.
+        assert client.post(path, headers=bob, json={"logo_url": ""}).status_code == 404
+        # An address on the server's own network is refused by the fetch guard.
+        assert client.post(path, headers=alice, json={
+            "logo_url": "https://127.0.0.1/a.png"}).status_code == 400
+        monkeypatch.setattr(safe_fetch, "check", lambda url: url)
+        # And anything that is not a plain https address, before the guard.
+        for bad in ("http://cdn.example.com/a.png", "javascript:alert(1)",
+                    "https://cdn.example.com/a.png onerror=x"):
+            assert client.post(path, headers=alice,
+                               json={"logo_url": bad}).status_code == 400, bad
+        assert not clients.get(cid).get("logo_url")
+
+        ok = client.post(path, headers=alice,
+                         json={"logo_url": "https://cdn.example.com/a.png"})
+        assert ok.status_code == 200
+        assert clients.get(cid)["logo_url"] == "https://cdn.example.com/a.png"
+    finally:
+        clients.delete_client(cid)
+
+
+def test_a_logo_is_fetched_like_any_address_a_customer_typed(monkeypatch):
+    """The report downloads the logo from the server; an address a subscriber
+    chose must not reach an internal host or pull in something that is not a
+    picture."""
+    from app.core import safe_fetch
+    from app.engines import client_report
+
+    class Resp:
+        def __init__(self, kind, body=b"png-bytes", status=200):
+            self.status_code, self.content = status, body
+            self.headers = {"content-type": kind}
+
+    seen = []
+
+    def checked(send, url, **kw):
+        seen.append(url)
+        if "internal" in url:
+            raise safe_fetch.BlockedURL("not public")
+        return Resp("text/html" if "page" in url else "image/png")
+
+    class NoDirectFetch:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, *a, **k):
+            raise AssertionError("fetched without the address check")
+
+    import httpx
+    monkeypatch.setattr(httpx, "Client", NoDirectFetch)
+    monkeypatch.setattr(safe_fetch, "checked_request", checked)
+    assert client_report._logo_bytes("https://cdn.example.com/a.png") == b"png-bytes"
+    assert client_report._logo_bytes("https://cdn.example.com/page") is None
+    with pytest.raises(safe_fetch.BlockedURL):
+        client_report._logo_bytes("https://internal.example/a.png")
+    assert len(seen) == 3
+
+
+def test_the_student_plan_asks_for_a_student_address(two_customers):
+    from app.core import billing
+    client, alice, _ = two_customers
+    refused = client.post("/api/checkout/student", headers=alice)
+    assert refused.status_code == 400
+    assert "school or university address" in refused.json()["detail"]
+    # Any other plan is open to any address.
+    assert client.post("/api/checkout/individual", headers=alice).status_code == 200
+
+    for address in ("sara@students.lums.edu.pk", "j.doe@ox.ac.uk", "amy@mit.edu",
+                    "leo@greenwood.k12.ca.us"):
+        assert billing.is_student_email(address), address
+    for address in ("sara@gmail.com", "ceo@education-startup.com",
+                    "amy@edu.example.com", "x@eduardo.pk", ""):
+        assert not billing.is_student_email(address), address
+    billing.signup("sara@students.lums.edu.pk", "password123")
+    token = {"X-Account-Token": billing.authenticate(
+        "sara@students.lums.edu.pk", "password123")}
+    assert client.post("/api/checkout/student", headers=token).status_code == 200
+
+
+def test_the_demo_shows_every_feature_and_usage_says_what_a_plan_includes(two_customers):
+    from app.core import billing
+    client, alice, _ = two_customers
+    demo = billing.ensure_demo_account()
+    assert all(billing.allows(demo, f)["allowed"] for f in billing.FEATURE_PLAN)
+    assert all(billing.allows("", f)["allowed"] for f in billing.FEATURE_PLAN)
+    features = client.get("/api/account/usage", headers=alice).json()["features"]
+    assert features == {f: False for f in billing.FEATURE_PLAN}
+    _plan("alice@example.com", "individual")
+    features = client.get("/api/account/usage", headers=alice).json()["features"]
+    assert features == {"pdf": True, "languages": True, "monitoring": True,
+                        "lead_finder": True, "logo": False}
+
+
+def test_a_higher_plan_never_loses_a_feature_a_lower_one_has():
+    from app.core import billing
+    seen = set()
+    for key in billing.ORDER:
+        has = {f for f, on in billing.features_for(key).items() if on}
+        assert seen <= has, key
+        seen = has
+    assert seen == set(billing.FEATURE_PLAN)
+    assert not any(billing.features_for("free").values())
+
+
+def test_checkout_is_rate_limited(two_customers):
+    client, alice, _ = two_customers
+    codes = [client.post("/api/checkout/individual", headers=alice).status_code
+             for _ in range(22)]
+    assert codes[0] == 200 and codes[-1] == 429
+
+
+def test_titan_describes_itself_to_ai_assistants():
+    from fastapi.testclient import TestClient
+    from app.core import billing
+    from app.main import app
+    with TestClient(app) as client:
+        r = client.get("/llms.txt")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+    body = r.text
+    assert body.startswith("# Titan Omega") and "command centre" in body
+    for key in billing.ORDER:
+        assert f"- {billing.PLANS[key].name} (" in body
+    assert body.index("command centre") < body.index("SEO")
+
+
+# -- the cockpit screens for what was built above -----------------------------
+
+
+def test_a_refused_feature_says_why_wherever_it_was_clicked():
+    """`post` answers null for any failure; a plan lock would look like a
+    button that does nothing."""
+    client = _read(_FRONTEND / "lib" / "api.ts")
+    assert "await noticeRefusal(res);" in client
+    assert "if (res.status !== 402 && res.status !== 429) return;" in client
+    shell = _read(_FRONTEND / "components" / "CommandCenter.tsx")
+    assert "window.addEventListener(PLAN_REFUSAL_EVENT, show);" in shell
+    assert 'href="/pricing"' in shell
+    join = _read(_STATIC / "join.html")
+    assert "d.reason + \" \" + (d.upgrade_gives || \"\")" in join
+
+
+def test_a_subscriber_can_fix_their_wordpress_site_from_the_cockpit():
+    """The connect, propose, approve, apply and undo routes had no screen."""
+    panel = _read(_FRONTEND / "components" / "SiteFix.tsx")
+    for call in ('call("/site", "POST"', 'call("/site", "DELETE")',
+                 'call("/fixes/propose", "POST")', '"/fixes"',
+                 '"approve" | "reject" | "apply" | "rollback"'):
+        assert call in panel, call
+    # The key goes to the server once and is not kept in the page.
+    assert 'application_password: ""' in panel
+    assert 'type="password"' in panel and "approver: who" in panel
+    rows = _read(_FRONTEND / "components" / "ClientCommand.tsx")
+    assert "<SiteFix" in rows and "onClick={() => setFixing(c)}" in rows
+    assert "/admin/clients/${c.id}/logo" in rows
+
+
+def test_every_route_the_fix_screen_calls_exists():
+    from app.main import app
+    paths = {(m, r.path) for r in app.routes for m in getattr(r, "methods", ())}
+    base = "/api/account/clients/{cid}"
+    for method, path in (("GET", "/site"), ("POST", "/site"), ("DELETE", "/site"),
+                         ("GET", "/fixes"), ("POST", "/fixes/propose"),
+                         ("POST", "/fixes/{fix_id}/approve"),
+                         ("POST", "/fixes/{fix_id}/reject"),
+                         ("POST", "/fixes/{fix_id}/apply"),
+                         ("POST", "/fixes/{fix_id}/rollback")):
+        assert (method, base + path) in paths, (method, path)
+    assert ("GET", "/api/account/site/guide") in paths
+
+
+def test_a_lead_can_be_researched_from_the_crm_screen():
+    crm = _read(_FRONTEND / "components" / "CrmLite.tsx")
+    assert "await api.researchLead(id);" in crm
+    assert "A draft. Titan sends nothing." in crm
+    client = _read(_FRONTEND / "lib" / "api.ts")
+    assert "`/leads/${id}/research`" in client
+
+
+def test_3d_scenes_hold_still_when_reduced_motion_is_asked_for():
+    device = _read(_FRONTEND / "lib" / "device.ts")
+    assert '"(prefers-reduced-motion: reduce)").matches ? "demand" : "always"' in device
+    scenes = sorted((_FRONTEND / "components").glob("*3D.tsx"))
+    assert len(scenes) >= 7
+    for scene in scenes:
+        assert "<Canvas frameloop={sceneFrameloop()}" in _read(scene), scene.name
+    boot = _read(_FRONTEND / "components" / "BootSequence.tsx")
+    assert 'started && sceneFrameloop() === "always"' in boot
+
+
+def test_an_email_sign_in_knocks_on_the_subscriber_door_first():
+    client = _read(_FRONTEND / "lib" / "api.ts")
+    assert 'const subscriberFirst = username.includes("@");' in client
+    assert "if (subscriberFirst) acct = await accountDoor();" in client
+
+
+def test_the_automation_secret_is_compared_in_constant_time():
+    main = _read(_ROOT / "backend" / "app" / "main.py")
+    assert "hmac.compare_digest(" in main
+    assert "secret == expected" not in main
+
+
+def test_inputs_without_a_visible_caption_are_named_for_screen_readers():
+    """A placeholder is not a label: it vanishes on the first keystroke and
+    many screen readers do not announce it."""
+    named = {
+        "ApiCommand.tsx": ["City for the weather", "Search the public data sources"],
+        "AskTitan.tsx": ["Ask Titan a question"],
+        "ContentFactory.tsx": ["Idea to turn into content"],
+        "CrmLite.tsx": ["What kind of business to find, and where", "Lead name",
+                        "Lead's email or profile link", "Where the lead came from"],
+        "FinanceCenter.tsx": ["Expense amount in dollars", "Expense category",
+                              "What the expense was for"],
+        "GrowthStudio.tsx": ["Optional focus for the scan"],
+        "JobRadar.tsx": ["What your business offers, and where",
+                         "What kind of work to look for"],
+        "Publishing.tsx": ["Post text"],
+        "RevenueTracker.tsx": ["Sale amount in dollars", "Where the sale came from"],
+        "WarRoomView.tsx": ["Marketing goal", "Keyword to check"],
+    }
+    for name, labels in named.items():
+        page = _read(_FRONTEND / "components" / name)
+        for label in labels:
+            assert f'aria-label="{label}"' in page, (name, label)

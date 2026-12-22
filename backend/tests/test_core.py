@@ -11925,8 +11925,9 @@ def test_an_outage_never_reads_as_a_wrong_password_or_a_sign_out():
 
     # Sign-in: "wrong password" only when both doors answered and said no.
     assert 'return answered(res) && answered(acct) ? null : "unreachable";' in api
-    assert 'const res = await fetchRetrying("/api/login", {' in api
-    assert 'const acct = await fetchRetrying("/api/account/login", {' in api
+    # Both doors go through the retrying fetch, whichever is tried first.
+    assert 'const founderDoor = () =>\n      fetchRetrying("/api/login", {' in api
+    assert 'const accountDoor = () =>\n      fetchRetrying("/api/account/login", {' in api
     assert 'who === "unreachable"' in login
     # A session is only dropped when the server rejects it.
     assert 'return res.status === 401 || res.status === 403 ? "invalid" : "unreachable";' in api

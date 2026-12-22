@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from ..core import clients
+from ..core import billing, clients
 from . import client_seo
 
 # How often each client is re-checked. Slow on purpose: these are real sites.
@@ -210,6 +210,10 @@ def due(interval: int = DEFAULT_INTERVAL) -> list[str]:
     rows = []
     for c in clients.all_clients():
         if not c.get("website"):
+            continue
+        # Around-the-clock checking is what the Individual plan sells; a
+        # business on a smaller plan is audited when its owner asks.
+        if not billing.allows_client(c["id"], "monitoring")["allowed"]:
             continue
         last = c.get("last_watch") or 0
         if now - last >= interval:

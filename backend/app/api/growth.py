@@ -76,7 +76,13 @@ def content_repurpose(req: RepurposeRequest) -> dict:
     """One idea -> blog, LinkedIn post, X thread, IG caption, email and Shorts
     script. The pack is also saved to Deliverables.
     """
+    from ..core import billing, cockpit_scope
     from ..engines import repurpose
+    # Before the hourly limit: a refusal must not use up one of their runs.
+    if (req.lang or "en").lower()[:2] != "en":
+        allowed = billing.allows(cockpit_scope.customer_email() or "", "languages")
+        if not allowed["allowed"]:
+            raise HTTPException(status_code=402, detail=allowed)
     limit_subscriber()
 
     return repurpose.repurpose(req.idea, req.lang, STORE)

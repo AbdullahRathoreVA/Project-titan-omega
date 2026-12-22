@@ -9,6 +9,7 @@ and every route returns 404.
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from .. import persistence
 from ..core import billing, clients, cockpit_scope, ratelimit
@@ -100,6 +101,9 @@ def watch_my_client_now(cid: str) -> dict:
     """A check is a live crawl of their site, so it shares onboarding's limit."""
     from ..engines import client_watch
     email = _owned(cid)
+    allowed = billing.allows(email, "monitoring")
+    if not allowed["allowed"]:
+        raise HTTPException(status_code=402, detail=allowed)
     limited = ratelimit.check("onboard", email)
     if not limited["allowed"]:
         raise HTTPException(status_code=429, detail=limited)
@@ -108,6 +112,39 @@ def watch_my_client_now(cid: str) -> dict:
         raise HTTPException(status_code=400, detail=r.get("error", "failed"))
     persistence.save(STORE)
     return r
+
+
+class LogoIn(BaseModel):
+    logo_url: str = Field(default="", max_length=500)
+
+
+@router.post("/clients/{cid}/logo", tags=["cockpit"])
+def set_my_client_logo(cid: str, req: LogoIn) -> dict:
+    """Put a client's own logo on their portal and PDF report (Agency).
+
+    An address, not an upload: Titan stores no files. It has to be a public
+    https image, because the report fetches it from the server and the portal
+    shows it to the client.
+    """
+    import re
+    from ..core import safe_fetch
+    email = _owned(cid)
+    allowed = billing.allows(email, "logo")
+    if not allowed["allowed"]:
+        raise HTTPException(status_code=402, detail=allowed)
+    url = (req.logo_url or "").strip()
+    if url:
+        if not re.match(r"^https://[^\s<>\"']+$", url):
+            raise HTTPException(status_code=400, detail=(
+                "Give the logo as the https:// address of an image, like "
+                "https://example.com/logo.png."))
+        try:
+            safe_fetch.check(url)
+        except safe_fetch.BlockedURL as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    clients.update(cid, logo_url=url)
+    persistence.save(STORE)
+    return {"id": cid, "logo_url": url}
 
 
 @router.get("/seo-overview", tags=["cockpit"])
