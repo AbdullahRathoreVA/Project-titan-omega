@@ -15,6 +15,8 @@ import type {
   FeedEvent,
   FinanceState,
   Lead,
+  LeadDraft,
+  LeadResearch,
   LeadsState,
   GrowthIntel,
   IntelligenceStatus,
@@ -256,14 +258,50 @@ export function noticeDemoRefusal(res: Response): void {
     .catch(() => undefined);
 }
 
+/**
+ * A plan that does not include the feature (402) or an hourly limit (429).
+ * `post` answers null for any failure, so a screen could only say "nothing
+ * came back". The reason is announced here instead: the cockpit shows it
+ * wherever the click happened, and `takeRefusal()` hands it to a screen that
+ * wants to show it next to its own button.
+ */
+export const PLAN_REFUSAL_EVENT = "titan-plan-refusal";
+let lastRefusal = "";
+
+export function takeRefusal(): string {
+  const said = lastRefusal;
+  lastRefusal = "";
+  return said;
+}
+
+async function noticeRefusal(res: Response): Promise<void> {
+  if (res.status !== 402 && res.status !== 429) return;
+  const body = await res.clone().json().catch(() => null);
+  const message = errorText(
+    body,
+    res.status === 429 ? "That is limited per hour. Try again in a little while." : "",
+  );
+  if (!message) return;
+  lastRefusal = message;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(PLAN_REFUSAL_EVENT, {
+        detail: { message, upgrade: res.status === 402 },
+      }),
+    );
+  }
+}
+
 async function post<T>(path: string, body?: unknown): Promise<T | null> {
   try {
+    lastRefusal = "";
     const res = await fetch(`${apiBase()}${path}`, {
       method: "POST",
       headers: authHeaders(body ? { "Content-Type": "application/json" } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
     noticeDemoRefusal(res);
+    await noticeRefusal(res);
     if (!res.ok) throw new Error(`${res.status}`);
     return (await res.json()) as T;
   } catch {
@@ -371,23 +409,34 @@ export const api = {
   ): Promise<"founder" | "account" | "limited" | "unreachable" | null> {
     // Checking a password changes nothing, so a gateway error is retried.
     const json = { "Content-Type": "application/json" };
-    const res = await fetchRetrying("/api/login", {
-      method: "POST",
-      headers: json,
-      body: JSON.stringify({ username, password }),
-    });
-    if (res && res.ok) {
-      const data = (await res.json()) as { token: string };
-      setToken(data.token);
-      return "founder";
+    const founderDoor = () =>
+      fetchRetrying("/api/login", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ username, password }),
+      });
+    const accountDoor = () =>
+      fetchRetrying("/api/account/login", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ email: username, password }),
+      });
+    // Two doors, one box. An email address is almost always a subscriber, so
+    // their door is tried first: knocking on the owner's door first cost every
+    // subscriber a refused attempt there, counted against its hourly limit.
+    const subscriberFirst = username.includes("@");
+    let res: Response | null = null;
+    let acct: Response | null = null;
+    if (subscriberFirst) acct = await accountDoor();
+    if (!acct?.ok) {
+      res = await founderDoor();
+      if (res && res.ok) {
+        const data = (await res.json()) as { token: string };
+        setToken(data.token);
+        return "founder";
+      }
     }
-
-    // Not the owner. Try the subscriber door before calling it a bad password.
-    const acct = await fetchRetrying("/api/account/login", {
-      method: "POST",
-      headers: json,
-      body: JSON.stringify({ email: username, password }),
-    });
+    if (!subscriberFirst) acct = await accountDoor();
     // Rate-limited isn't "wrong password"; saying so would send people round in
     // circles retyping a password that was right.
     if (acct?.status === 429 || res?.status === 429) return "limited";
@@ -501,6 +550,11 @@ export const api = {
       reason: string;
       rejected?: { directory: number; duplicate: number; already_known: number };
     }>("/leads/discover", { query, limit: 6, research: true, research_limit: 3 }),
+  /** Audit one lead's own website and draft a first message from what was
+   *  found. Spends one audit. Sends nothing. */
+  researchLead: (id: string) =>
+    post<{ lead_id: string; research: LeadResearch; draft: LeadDraft }>(
+      `/leads/${id}/research`, {}),
   createLead: (name: string, source: string, contact: string, note: string) =>
     post<Lead>("/leads", { name, source, contact, note }),
   setLeadStatus: (id: string, status: string) => post<Lead>(`/leads/${id}/status`, { status }),

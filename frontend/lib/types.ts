@@ -301,6 +301,22 @@ export interface FinanceState {
 }
 
 // CRM-lite (GET /api/leads).
+/** What crawling a lead's own site found. `ok` false means there was no site
+ *  to read, and `reason` says why. */
+export interface LeadResearch {
+  ok?: boolean;
+  reason?: string;
+  website?: string;
+  score?: number;
+  grade?: string;
+  total_findings?: number;
+}
+
+export interface LeadDraft {
+  message?: string;
+  reason?: string;
+}
+
 export interface Lead {
   id: string;
   name: string;
@@ -310,6 +326,8 @@ export interface Lead {
   status: string;
   created_at: string;
   updated_at: string;
+  research?: LeadResearch | null;
+  draft?: LeadDraft | null;
 }
 
 /** One rung of the lead funnel: how many leads EVER reached this stage.

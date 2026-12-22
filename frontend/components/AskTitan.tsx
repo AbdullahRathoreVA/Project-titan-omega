@@ -322,6 +322,7 @@ export function AskTitan() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && ask(input)}
+          aria-label="Ask Titan a question"
           placeholder={placeholder}
           dir={RTL.has(lang) ? "rtl" : "ltr"}
           className="flex-1 rounded-lg border border-edge bg-panel-2/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-hud-violet/40 focus:outline-none"

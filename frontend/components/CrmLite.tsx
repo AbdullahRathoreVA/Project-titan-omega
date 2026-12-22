@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronRight, Filter, Plus, Search, Trash2, Users } from "lucide-react";
-import { api } from "@/lib/api";
+import { ChevronRight, Copy, Filter, Loader2, Plus, Search, Telescope, Trash2, Users } from "lucide-react";
+import { api, takeRefusal } from "@/lib/api";
 import { isCustomer } from "@/lib/session";
 import type { LeadsState } from "@/lib/types";
 
@@ -68,6 +68,10 @@ export function CrmLite() {
   // A save or search the server did not accept; shown where it was asked for.
   const [findErr, setFindErr] = useState("");
   const [addErr, setAddErr] = useState("");
+  // Research: which lead's result is open, which one is running, and why one failed.
+  const [openLead, setOpenLead] = useState("");
+  const [researching, setResearching] = useState("");
+  const [leadErr, setLeadErr] = useState("");
 
   const refresh = useCallback(async () => {
     setState(await api.leads());
@@ -86,7 +90,7 @@ export function CrmLite() {
       const res = await api.discoverLeads(query.trim());
       setFound(res);
       if (!res) {
-        setFindErr("The search did not finish. It is limited per hour and can time out — try again in a few minutes.");
+        setFindErr(takeRefusal() || "The search did not finish. It is limited per hour and can time out — try again in a few minutes.");
       }
       await refresh();
     } finally {
@@ -110,6 +114,23 @@ export function CrmLite() {
       await refresh();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const research = async (id: string) => {
+    if (researching) return;
+    setResearching(id);
+    setLeadErr("");
+    try {
+      const res = await api.researchLead(id);
+      if (!res) {
+        setLeadErr(takeRefusal() || "The research did not finish. Try again in a few minutes.");
+        return;
+      }
+      await refresh();
+      setOpenLead(id);
+    } finally {
+      setResearching("");
     }
   };
 
@@ -151,6 +172,7 @@ export function CrmLite() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void discover()}
+              aria-label="What kind of business to find, and where"
               placeholder="leather goods manufacturer Sialkot Pakistan"
               className="min-w-0 flex-1 rounded-lg border border-edge bg-black/40 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600"
             />
@@ -276,10 +298,12 @@ export function CrmLite() {
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
+              aria-label="Lead name"
               placeholder="Lead name (person / school / business)"
               className="min-w-44 flex-1 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-violet/40 focus:outline-none"
             />
             <select
+              aria-label="Where the lead came from"
               value={source}
               onChange={(e) => setSource(e.target.value)}
               className="rounded-lg border border-edge bg-panel-2/60 px-2 py-1.5 text-xs text-slate-300 focus:outline-none"
@@ -292,6 +316,7 @@ export function CrmLite() {
               value={contact}
               onChange={(e) => setContact(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void add()}
+              aria-label="Lead's email or profile link"
               placeholder="Email / profile link"
               className="min-w-40 flex-1 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-violet/40 focus:outline-none"
             />
@@ -311,12 +336,14 @@ export function CrmLite() {
             </div>
           ) : (
             <div className="scroll-thin max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
+              {leadErr && <p className="text-[11px] text-hud-amber">{leadErr}</p>}
               {state!.items.map((l) => (
-                <div key={l.id} className="flex items-center gap-3 rounded-lg border border-edge/60 bg-panel-2/40 px-3 py-2">
+                <div key={l.id} className="rounded-lg border border-edge/60 bg-panel-2/40">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
                   <span className={`rounded border px-1.5 py-0.5 text-[9px] uppercase ${STATUS_COLOR[l.status] ?? "text-slate-400 border-edge"}`}>
                     {l.status}
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-40">
                     <div className="truncate text-xs text-slate-200">{l.name}</div>
                     <div className="truncate text-[10px] text-slate-500">
                       {l.source}{l.contact ? ` · ${l.contact}` : ""}
@@ -335,9 +362,51 @@ export function CrmLite() {
                       lost
                     </button>
                   )}
+                  <button
+                    onClick={() => (l.draft || l.research) && openLead !== l.id ? setOpenLead(l.id) : openLead === l.id ? setOpenLead("") : void research(l.id)}
+                    disabled={researching === l.id}
+                    title="Audit this lead's website and draft a first message. Uses one audit."
+                    className="flex items-center gap-1 rounded border border-edge px-2 py-1 text-[10px] text-slate-300 hover:border-hud-cyan/40 hover:text-hud-cyan disabled:opacity-50"
+                  >
+                    {researching === l.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Telescope className="h-3 w-3" />}
+                    {l.draft || l.research ? (openLead === l.id ? "Hide" : "Research") : "Research"}
+                  </button>
                   <button onClick={() => void remove(l.id)} className="text-slate-600 hover:text-hud-rose" aria-label="Delete lead">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
+                </div>
+                {openLead === l.id && (l.research || l.draft) && (
+                  <div className="space-y-2 border-t border-edge/50 px-3 py-2 text-[11px]">
+                    <p className="text-slate-400">
+                      {l.research?.ok
+                        ? `Their site scored ${l.research.score ?? "?"}/100${l.research.grade ? ` (${l.research.grade})` : ""} with ${l.research.total_findings ?? 0} finding(s).`
+                        : l.research?.reason || l.draft?.reason || "There was no website to read, so nothing was drafted."}
+                    </p>
+                    {l.draft?.message && (
+                      <>
+                        <p className="scroll-thin max-h-48 overflow-y-auto whitespace-pre-line rounded border border-edge/50 bg-black/30 p-2 leading-relaxed text-slate-300">
+                          {l.draft.message}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            onClick={() => void navigator.clipboard.writeText(l.draft?.message ?? "")}
+                            className="flex items-center gap-1 text-[10px] text-slate-400 hover:text-hud-cyan"
+                          >
+                            <Copy className="h-3 w-3" /> Copy the message
+                          </button>
+                          <button
+                            onClick={() => void research(l.id)}
+                            disabled={!!researching}
+                            className="text-[10px] text-slate-500 hover:text-slate-300 disabled:opacity-50"
+                          >
+                            Research again
+                          </button>
+                          <span className="text-[10px] text-slate-600">A draft. Titan sends nothing.</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
                 </div>
               ))}
             </div>

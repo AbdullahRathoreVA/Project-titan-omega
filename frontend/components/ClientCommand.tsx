@@ -15,9 +15,10 @@ import { motion } from "framer-motion";
 import { adminFetch, errorText } from "@/lib/api";
 import { isCustomer } from "@/lib/session";
 import {
-  AlertTriangle, Building2, Euro, FileText, Loader2, Plus,
-  RefreshCw, Search, ShieldAlert, Trash2, TrendingUp,
+  AlertTriangle, Building2, Euro, FileText, ImageIcon, Loader2, Plus,
+  RefreshCw, Search, ShieldAlert, Trash2, TrendingUp, Wrench,
 } from "lucide-react";
+import SiteFix from "./SiteFix";
 
 type Metrics = {
   seo_audits: number; posts_drafted: number; posts_approved: number;
@@ -27,7 +28,7 @@ type Metrics = {
 type Client = {
   id: string; business_name: string; industry?: string; website?: string;
   instagram?: string; status: string; trial_days_left: number;
-  last_login?: number | null; metrics: Metrics;
+  last_login?: number | null; metrics: Metrics; logo_url?: string;
 };
 
 type Overview = {
@@ -71,6 +72,10 @@ export default function ClientCommand() {
   const [err, setErr] = useState("");
   // Why a button on a business row did nothing (a plan limit, a failed PDF).
   const [rowErr, setRowErr] = useState("");
+  // The business whose website is being fixed, and the one whose logo is being set.
+  const [fixing, setFixing] = useState<Client | null>(null);
+  const [logoFor, setLogoFor] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
   const [form, setForm] = useState({
     business_name: "", username: "", password: "", website: "",
     instagram: "", industry: "Restaurant", city: "", country: "Germany",
@@ -145,6 +150,26 @@ export default function ClientCommand() {
       a.download = `${c.business_name.toLowerCase().replace(/\s+/g, "-").slice(0, 40)}-report.pdf`;
       a.click();
       URL.revokeObjectURL(url);
+    } catch {
+      setRowErr("The server did not answer. Try again in a moment.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const saveLogo = async (c: Client) => {
+    setBusy(c.id);
+    setRowErr("");
+    try {
+      const r = await api(`/admin/clients/${c.id}/logo`, {
+        method: "POST", body: JSON.stringify({ logo_url: logoUrl.trim() }),
+      });
+      if (!r.ok) {
+        setRowErr(errorText(await r.json().catch(() => null), "The logo was not saved."));
+        return;
+      }
+      setLogoFor("");
+      await load();
     } catch {
       setRowErr("The server did not answer. Try again in a moment.");
     } finally {
@@ -348,7 +373,10 @@ export default function ClientCommand() {
         </div>
         {rowErr && (
           <div role="alert" className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/5 px-3 py-2 text-[11px] text-rose-400">
-            {rowErr}
+            {rowErr}{" "}
+            {/ plan /.test(rowErr) && (
+              <a href="/pricing" className="underline underline-offset-2">See plans</a>
+            )}
           </div>
         )}
         {!ov?.clients.length ? (
@@ -415,6 +443,28 @@ export default function ClientCommand() {
                   >
                     <FileText className="h-3 w-3" /> PDF
                   </button>
+                  {customer && c.website && (
+                    <button
+                      onClick={() => setFixing(c)}
+                      title="Connect this WordPress site and let Titan fix what the audit found"
+                      className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-hud-cyan/50 hover:text-hud-cyan"
+                    >
+                      <Wrench className="h-3 w-3" /> Fix site
+                    </button>
+                  )}
+                  {customer && (
+                    <button
+                      onClick={() => {
+                        setLogoFor(logoFor === c.id ? "" : c.id);
+                        setLogoUrl(c.logo_url ?? "");
+                      }}
+                      aria-expanded={logoFor === c.id}
+                      title="This client's logo on their portal and PDF report (Agency plan)"
+                      className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-violet-400/50 hover:text-violet-300"
+                    >
+                      <ImageIcon className="h-3 w-3" /> Logo
+                    </button>
+                  )}
                   {!customer && (
                     <button
                       disabled={busy === c.id}
@@ -432,11 +482,50 @@ export default function ClientCommand() {
                     <Trash2 className="h-3 w-3" />
                   </button>
                 </div>
+                {logoFor === c.id && (
+                  <form
+                    className="flex w-full flex-wrap items-end gap-2 border-t border-white/5 pt-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveLogo(c);
+                    }}
+                  >
+                    <label className="min-w-0 flex-1 basis-56 text-[10px] uppercase tracking-wider text-slate-500">
+                      Logo image address
+                      <input
+                        value={logoUrl}
+                        onChange={(e) => setLogoUrl(e.target.value)}
+                        inputMode="url"
+                        placeholder="https://example.com/logo.png"
+                        className="mt-1 w-full rounded-md border border-white/10 bg-black/40 px-2.5 py-1.5 text-[12px] normal-case tracking-normal text-white focus:border-violet-400/50 focus:outline-none"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={busy === c.id}
+                      className="rounded-md border border-violet-400/40 px-3 py-1.5 text-[11px] text-violet-300 transition hover:bg-violet-500/10 disabled:opacity-40"
+                    >
+                      {logoUrl.trim() ? "Save logo" : "Remove logo"}
+                    </button>
+                    <p className="w-full text-[10px] text-slate-600">
+                      Shown on this client&apos;s portal and at the top of their PDF report.
+                    </p>
+                  </form>
+                )}
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {fixing && (
+        <SiteFix
+          clientId={fixing.id}
+          businessName={fixing.business_name}
+          website={fixing.website}
+          onClose={() => setFixing(null)}
+        />
+      )}
 
       {/* discovery */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">

@@ -14,6 +14,7 @@ import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
 import { bootSound, speak, unlockAudio } from "@/lib/sound";
 import { displayName, isCustomer, isDemo } from "@/lib/session";
+import { sceneFrameloop } from "@/lib/device";
 
 const Scene = dynamic(() => import("./BootScene3D"), { ssr: false, loading: () => null });
 
@@ -84,7 +85,9 @@ export function BootSequence({ onDone }: { onDone: () => void }) {
           // backdrop can't bleed through it on mobile (iOS/Android quirk).
           style={{ transform: "translateZ(0)" }}
         >
-          {started && (
+          {/* The 3D opening is all motion; with reduced motion asked for,
+              the boot log plays on the plain backdrop instead. */}
+          {started && sceneFrameloop() === "always" && (
             <div className="absolute inset-0">
               <Scene />
             </div>

@@ -95,6 +95,7 @@ export function GrowthStudio() {
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && run()}
+            aria-label="Optional focus for the scan"
             placeholder={customer
               ? "Optional focus (e.g. 'offices near me that order catering')"
               : "Optional focus (e.g. 'universities in Pakistan' or 'businesses needing chatbots')"}

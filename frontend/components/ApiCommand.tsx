@@ -136,6 +136,7 @@ export default function ApiCommand() {
               value={place}
               onChange={(e) => setPlace(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && loadWeather()}
+              aria-label="City for the weather"
               placeholder="City name"
               className="min-h-11 min-w-0 flex-1 rounded-lg border border-edge bg-panel/80 px-3 text-sm text-slate-200 outline-none focus:border-hud-cyan/50"
             />
@@ -188,6 +189,7 @@ export default function ApiCommand() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && search()}
+              aria-label="Search the public data sources"
               placeholder="weather, crypto, geocoding…"
               className="min-h-11 min-w-0 flex-1 rounded-lg border border-edge bg-panel/80 px-3 text-sm text-slate-200 outline-none focus:border-hud-cyan/50"
             />

@@ -29,7 +29,7 @@
 
 // Bumped from v1 so activate() deletes caches that stored error pages as
 // chunks before responses were checked.
-const VERSION = "titan-v2";
+const VERSION = "titan-v3";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 

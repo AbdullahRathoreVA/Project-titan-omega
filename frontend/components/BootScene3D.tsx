@@ -10,7 +10,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Stars } from "@react-three/drei";
 import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import * as THREE from "three";
-import { isCoarsePointer } from "@/lib/device";
+import { isCoarsePointer, sceneFrameloop } from "@/lib/device";
 import { isGuest } from "@/lib/guest";
 import { displayName, isCustomer, isDemo } from "@/lib/session";
 
@@ -134,7 +134,7 @@ export default function BootScene3D() {
   // Phones: fewer stars, no post-processing, so the boot stays smooth.
   const mobile = useMemo(() => isCoarsePointer(), []);
   return (
-    <Canvas camera={{ position: [0, 0, 11], fov: 55 }} dpr={[1, mobile ? 1.2 : 1.5]} gl={{ antialias: !mobile }}>
+    <Canvas frameloop={sceneFrameloop()} camera={{ position: [0, 0, 11], fov: 55 }} dpr={[1, mobile ? 1.2 : 1.5]} gl={{ antialias: !mobile }}>
       <color attach="background" args={["#020409"]} />
       <Stars radius={70} depth={50} count={mobile ? 1100 : 2200} factor={3.2} fade speed={1.4} />
       <ParticleText />

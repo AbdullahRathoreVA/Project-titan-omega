@@ -152,12 +152,14 @@ export function RevenueTracker({ total, onLogged }: { total: number; onLogged: (
               type="number"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
+              aria-label="Sale amount in dollars"
               placeholder="Amount ($)"
               className="w-28 rounded-lg border border-edge bg-panel-2/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-hud-emerald/40 focus:outline-none"
             />
             <input
               value={note}
               onChange={(e) => setNote(e.target.value)}
+              aria-label="Where the sale came from"
               placeholder={customer
                 ? "Description (e.g. website for a local client)"
                 : "Description (e.g. AI resume gig — first order)"}

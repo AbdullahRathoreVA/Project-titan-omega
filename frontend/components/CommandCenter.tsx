@@ -17,7 +17,9 @@ import {
   Target,
   Zap,
 } from "lucide-react";
-import { DEMO_READ_ONLY_EVENT, adminFetch, api, apiBase, authHeaders } from "@/lib/api";
+import {
+  DEMO_READ_ONLY_EVENT, PLAN_REFUSAL_EVENT, adminFetch, api, apiBase, authHeaders,
+} from "@/lib/api";
 import { useTitanStream } from "@/lib/useTitanStream";
 import { displayName, isCustomer, isDemo } from "@/lib/session";
 import type {
@@ -134,6 +136,25 @@ export function CommandCenter({
     window.addEventListener(DEMO_READ_ONLY_EVENT, show);
     return () => {
       window.removeEventListener(DEMO_READ_ONLY_EVENT, show);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  // A feature the plan does not include, or an hourly limit. Shown wherever
+  // the click happened, with the way to get it.
+  const [refusal, setRefusal] = useState<{ message: string; upgrade: boolean } | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const show = (e: Event) => {
+      const detail = (e as CustomEvent<{ message: string; upgrade: boolean }>).detail;
+      if (!detail?.message) return;
+      setRefusal(detail);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setRefusal(null), 12000);
+    };
+    window.addEventListener(PLAN_REFUSAL_EVENT, show);
+    return () => {
+      window.removeEventListener(PLAN_REFUSAL_EVENT, show);
       if (timer) clearTimeout(timer);
     };
   }, []);
@@ -360,6 +381,29 @@ export function CommandCenter({
             Sign up free
           </a>{" "}
           to do it in your own workspace.
+        </div>
+      )}
+      {refusal && !demoNotice && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 z-[1000] flex w-[min(92vw,460px)] -translate-x-1/2 items-start gap-3 rounded-lg border border-hud-amber/40 bg-panel px-4 py-2.5 text-xs text-hud-amber shadow-lg"
+        >
+          <span className="min-w-0 flex-1">
+            {refusal.message}{" "}
+            {refusal.upgrade && (
+              <a href="/pricing" className="font-semibold underline underline-offset-2">
+                See the plans
+              </a>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setRefusal(null)}
+            aria-label="Dismiss"
+            className="shrink-0 text-slate-400 hover:text-slate-200"
+          >
+            ✕
+          </button>
         </div>
       )}
       {boot === "boot" && (

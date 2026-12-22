@@ -11,7 +11,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, QuadraticBezierLine, Stars } from "@react-three/drei";
 import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import * as THREE from "three";
-import { isCoarsePointer } from "@/lib/device";
+import { isCoarsePointer, sceneFrameloop } from "@/lib/device";
 import { blip } from "@/lib/sound";
 
 export interface UniMetric {
@@ -418,7 +418,7 @@ function Rig({ selected, galaxies }: { selected: UniSelection; galaxies: UniGala
 export default function Universe3D({ metrics, galaxies, intensity, pulse, selected, onSelect }: UniverseProps) {
   const mobile = useMemo(() => isCoarsePointer(), []);
   return (
-    <Canvas
+    <Canvas frameloop={sceneFrameloop()}
       camera={{ position: [0, 6, 17], fov: 55 }}
       dpr={[1, mobile ? 1.2 : 1.5]}
       gl={{ antialias: !mobile }}

@@ -60,6 +60,7 @@ export function Publishing({
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
+            aria-label="Post text"
             placeholder="Write a post, or let an agent draft it… then schedule to every channel."
             rows={4}
             className="w-full resize-none rounded-lg border border-edge bg-panel-2/60 p-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-hud-emerald/40 focus:outline-none"

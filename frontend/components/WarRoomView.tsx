@@ -216,6 +216,7 @@ export function WarRoomView({
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void runDebate()}
+                aria-label="Marketing goal"
                 placeholder={customer ? "Goal (e.g. 10 new customers this month, free)" : "Goal (e.g. first 10 Fiverr orders, free)"}
                 className="flex-1 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-rose/40 focus:outline-none"
               />
@@ -272,6 +273,7 @@ export function WarRoomView({
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void runSeo()}
+                aria-label="Keyword to check"
                 placeholder={customer ? "Keyword (e.g. bakery in Lahore)" : "Keyword (e.g. AI resume help)"}
                 className="flex-1 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-amber/40 focus:outline-none"
               />

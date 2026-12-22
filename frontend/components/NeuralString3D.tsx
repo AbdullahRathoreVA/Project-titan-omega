@@ -7,6 +7,7 @@
 
 import { useMemo, useRef } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
+import { sceneFrameloop } from "@/lib/device";
 import { Float, QuadraticBezierLine, Stars } from "@react-three/drei";
 import * as THREE from "three";
 
@@ -75,7 +76,7 @@ export default function NeuralString3D({
   count?: number;
 }) {
   return (
-    <Canvas camera={{ position: [0, 0, 6], fov: 50 }} dpr={[1, 1.5]} gl={{ antialias: true }}>
+    <Canvas frameloop={sceneFrameloop()} camera={{ position: [0, 0, 6], fov: 50 }} dpr={[1, 1.5]} gl={{ antialias: true }}>
       <ambientLight intensity={0.5} />
       <pointLight position={[5, 5, 5]} intensity={1.2} color="#22d3ee" />
       <pointLight position={[-5, -3, -2]} intensity={0.85} color="#a78bfa" />

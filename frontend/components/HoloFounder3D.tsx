@@ -8,7 +8,7 @@
 import { useMemo, useRef } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { isCoarsePointer } from "@/lib/device";
+import { isCoarsePointer, sceneFrameloop } from "@/lib/device";
 
 function fib(n: number, cb: (x: number, y: number, z: number, i: number) => void) {
   const golden = Math.PI * (1 + Math.sqrt(5));
@@ -143,7 +143,7 @@ export default function HoloFounder3D({
 }) {
   const mobile = useMemo(() => isCoarsePointer(), []);
   return (
-    <Canvas camera={{ position: [0, 1.15, 3.1], fov: 42 }} dpr={[1, mobile ? 1.2 : 1.5]} gl={{ antialias: !mobile, alpha: true }}>
+    <Canvas frameloop={sceneFrameloop()} camera={{ position: [0, 1.15, 3.1], fov: 42 }} dpr={[1, mobile ? 1.2 : 1.5]} gl={{ antialias: !mobile, alpha: true }}>
       <ambientLight intensity={0.6} />
       <pointLight position={[2, 3, 2]} intensity={0.8} color="#22d3ee" />
       <Bust speakingRef={speakingRef} />

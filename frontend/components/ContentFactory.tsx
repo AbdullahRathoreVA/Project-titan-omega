@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Copy, Factory, Sparkles } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, takeRefusal } from "@/lib/api";
 import { isCustomer } from "@/lib/session";
 import type { RepurposePack } from "@/lib/types";
 
@@ -32,15 +32,22 @@ export function ContentFactory() {
   // The language the six pieces are written in (engines/repurpose.LANGUAGES).
   const [lang, setLang] = useState("en");
   const [failed, setFailed] = useState(false);
+  // A plan or hourly limit, in the server's own words.
+  const [refused, setRefused] = useState("");
 
   const run = async () => {
     if (!idea.trim() || busy) return;
     setBusy(true);
     try {
       setFailed(false);
+      setRefused("");
       const res = await api.repurpose(idea, lang);
       if (res) setPack(res);
-      else setFailed(true);
+      else {
+        const why = takeRefusal();
+        if (why) setRefused(why);
+        else setFailed(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -61,6 +68,7 @@ export function ContentFactory() {
             value={idea}
             onChange={(e) => setIdea(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && void run()}
+            aria-label="Idea to turn into content"
             placeholder={isCustomer()
               ? "One idea (e.g. 'why our regulars keep coming back')"
               : "One idea (e.g. '5 AI resume mistakes students make')"}
@@ -86,6 +94,7 @@ export function ContentFactory() {
           </button>
         </div>
 
+        {refused && <p className="text-[11px] text-hud-amber">{refused}</p>}
         {failed && (
           <p className="text-[11px] text-hud-rose">
             Nothing came back. Check your connection and try again; a call

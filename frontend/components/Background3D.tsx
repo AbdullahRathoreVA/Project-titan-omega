@@ -6,6 +6,7 @@
 
 import { useMemo, useRef } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
+import { sceneFrameloop } from "@/lib/device";
 import * as THREE from "three";
 
 function Field({ color, count, spread }: { color: string; count: number; spread: number }) {
@@ -35,7 +36,7 @@ function Field({ color, count, spread }: { color: string; count: number; spread:
 
 export default function Background3D() {
   return (
-    <Canvas
+    <Canvas frameloop={sceneFrameloop()}
       camera={{ position: [0, 0, 6], fov: 65 }}
       dpr={[1, 1.25]}
       gl={{ antialias: false, alpha: true }}

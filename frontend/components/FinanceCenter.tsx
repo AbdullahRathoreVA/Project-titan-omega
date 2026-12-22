@@ -85,11 +85,13 @@ export function FinanceCenter() {
             <input
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
+              aria-label="Expense amount in dollars"
               placeholder="Amount ($)"
               inputMode="decimal"
               className="w-28 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-amber/40 focus:outline-none"
             />
             <select
+              aria-label="Expense category"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="rounded-lg border border-edge bg-panel-2/60 px-2 py-1.5 text-xs text-slate-300 focus:outline-none"
@@ -103,6 +105,7 @@ export function FinanceCenter() {
               value={note}
               onChange={(e) => setNote(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void addExpense()}
+              aria-label="What the expense was for"
               placeholder="Note (e.g. domain renewal)"
               className="min-w-40 flex-1 rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-amber/40 focus:outline-none"
             />

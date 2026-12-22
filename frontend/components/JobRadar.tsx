@@ -106,6 +106,7 @@ export function JobRadar() {
             onChange={(e) => setProfile(e.target.value)}
             rows={3}
             maxLength={1000}
+            aria-label="What your business offers, and where"
             placeholder="Your services, skills or products, and where you work — e.g. 'Artisan bakery in Lahore: bread, cakes and office catering.'"
             className="scroll-thin w-full resize-none rounded-lg border border-edge bg-panel-2/60 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-hud-emerald/40 focus:outline-none"
           />
@@ -169,6 +170,7 @@ export function JobRadar() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void scan()}
+              aria-label="What kind of work to look for"
               placeholder={customer
                 ? "What to hunt (blank = work matching your profile)"
                 : "What to hunt (blank = remote AI/full-stack gigs)"}

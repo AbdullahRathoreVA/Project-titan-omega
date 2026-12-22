@@ -24,7 +24,17 @@ type Usage = {
     ai_calls_per_month?: number;
     history_days?: number;
   } | null;
+  /** The plan-only features, and whether this plan has each. */
+  features?: Record<string, boolean> | null;
 };
+
+const FEATURE_LABEL: [string, string, string][] = [
+  ["pdf", "PDF reports", "Student"],
+  ["languages", "Content in 12 languages", "Student"],
+  ["monitoring", "Around-the-clock monitoring", "Individual"],
+  ["lead_finder", "Lead finder", "Individual"],
+  ["logo", "Your client's logo on reports", "Agency"],
+];
 
 function Meter({ label, used, limit }: { label: string; used: number; limit: number | undefined }) {
   // -1 is "no limit": there is no bar to fill, so say so in words.
@@ -171,6 +181,20 @@ export function AccountPanel({ onClose }: { onClose: () => void }) {
                 An AI call that gets no answer is not counted. Both reset at the
                 start of each billing month.
               </p>
+              {data.features && (
+                <ul className="space-y-1 border-t border-edge/60 pt-3 text-[11px]">
+                  {FEATURE_LABEL.map(([key, label, from]) => (
+                    <li key={key} className="flex items-center justify-between gap-3">
+                      <span className={data.features![key] ? "text-slate-300" : "text-slate-500"}>
+                        {label}
+                      </span>
+                      <span className={data.features![key] ? "text-hud-emerald" : "text-slate-600"}>
+                        {data.features![key] ? "included" : `from ${from}`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           )}
         </div>
