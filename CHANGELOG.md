@@ -3,6 +3,37 @@
 Notable changes, newest first. The full history is in `git log`; this starts
 where the product began taking payments.
 
+## 2026-12-23 (later)
+
+The two gaps left over, and what a new subscriber meets first.
+
+**Added**
+
+- News for each business, on the Clients tab, for subscribers as well as the
+  founder: headlines that name the business, news from its city and news
+  from its trade, from public feeds. A headline that only shares the
+  business's name is labelled "Names the business", not called a mention,
+  because another business can have the same name.
+- "Draft a post" on a city or trade headline writes the business's own take
+  on it and leaves it in the Next Post card for approval. The headline goes
+  to the model fenced as somebody else's text, the business is kept out of
+  the story, and nothing is drafted on a headline about people being hurt.
+  There is no draft button on a name match.
+- Getting started: a five-step card that ticks itself off from what the
+  account really holds (a business, a lead, a queued post, a market scan, an
+  order or expense) and leaves when all five are done.
+- "Download my data" in the account panel: one file with everything held
+  about the account. No password, no token, and nobody else's rows.
+- A CSV button on the Leads Pipeline. A cell that starts like a formula is
+  written as text, so a lead's name cannot run in a spreadsheet.
+
+**Fixed**
+
+- The founder's queued and published posts were lost when the server
+  restarted. They are written down when queued and read back at start.
+- News snapshots are kept across a restart and removed with their business.
+- A post topic has a length limit.
+
 ## 2026-12-23
 
 What the audit left unbuilt.
