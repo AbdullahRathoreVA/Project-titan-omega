@@ -127,8 +127,12 @@ def _wp(cred: dict, method: str, path: str, *, params: Optional[dict] = None,
 
     safe_fetch.check(cred["site_url"])
     url = f"{cred['site_url']}{path}"
-    follow = method.upper() == "GET"
-    with httpx.Client(timeout=TIMEOUT, follow_redirects=follow) as c:
+    with httpx.Client(timeout=TIMEOUT, follow_redirects=False) as c:
+        if method.upper() == "GET":
+            # Followed by hand so each hop is validated like the first.
+            return safe_fetch.checked_request(
+                lambda u, **kw: c.request("GET", u, **kw), url,
+                params=params, headers=_auth(cred))
         return c.request(method, url, params=params, json=body,
                          headers=_auth(cred))
 

@@ -71,6 +71,32 @@ class Store:
         with self._lock:
             return f"{prefix}-{next(self._ids):05d}"
 
+    def keep_ids_clear_of(self, ids) -> None:
+        """Start the counter above every id in `ids`.
+
+        The counter begins at 1 with each process, but records restored from
+        the state file keep the ids they were given. Without this the next
+        sale after a restart can share an id with an old one, and deleting
+        either removes both.
+        """
+        top = 0
+        for value in ids:
+            tail = str(value).rpartition("-")[2]
+            if tail.isdigit():
+                top = max(top, int(tail))
+        with self._lock:
+            self._ids = itertools.count(max(next(self._ids), top + 1))
+
+    def restored_ids(self) -> list:
+        """Every counter-made id held by the records that survive a restart."""
+        found = [row.get("id") for row in self.revenue_entries + self.expenses
+                 if isinstance(row, dict)]
+        found += list(self.deliverables) + list(self.posts)
+        items = self.jobs.get("items") if isinstance(self.jobs, dict) else None
+        if isinstance(items, list):
+            found += [it.get("id") for it in items if isinstance(it, dict)]
+        return [f for f in found if f]
+
     def emit(self, actor: str, kind: str, message: str, severity: str = "info") -> dict:
         event = {
             "id": self.new_id("evt"),

@@ -536,7 +536,7 @@ def _stream_frame(store: Store, last_id: int, guest: bool = False):
         # A demo visitor must never receive real order lines, and the money has to
         # match the sampled numbers elsewhere in the demo - otherwise the ledger says
         # $693 and this stream overwrites it with $0.
-        events = [e for e in events if not demo_data.is_revenue_event(e)]
+        events = [e for e in events if demo_data.guest_may_see(e, store)]
     status = executive.empire_status(store)
     if guest:
         status = {**status, "mrr": demo_data.DEMO_MRR,

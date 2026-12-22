@@ -109,6 +109,24 @@ def research(lead: dict) -> dict:
     }
 
 
+def _sender() -> tuple:
+    """(who the message is written for, how it is signed).
+
+    The founder's own pipeline is his. From a subscriber's cockpit the
+    message is theirs: written for their business and signed with its name,
+    never the founder's.
+    """
+    from . import owner
+    businesses = owner.subscriber_businesses()
+    if businesses is None:
+        return ("Abdullah, who sells SEO and legal-compliance audits", "Abdullah")
+    name = (businesses[0].get("business_name") or "").strip() if businesses else ""
+    if name:
+        return (f"{name}, a business offering to help fix these problems", name)
+    return ("the sender, who is offering to help fix these problems",
+            "[your name]")
+
+
 def _fallback_draft(lead: dict, res: dict, lang: str) -> str:
     """A usable message with no LLM key, composed from real findings."""
     name = lead.get("name", "there")
@@ -140,7 +158,7 @@ def _fallback_draft(lead: dict, res: dict, lang: str) -> str:
         f"{bullets}{more}\n\n"
         f"{closer}"
         f"Happy to send the full report, no charge. Worth a look?\n\n"
-        f"— Abdullah"
+        f"— {_sender()[1]}"
     )
 
 
@@ -160,8 +178,8 @@ def draft(lead: dict, res: dict, lang: str = "en") -> dict:
 
     body = llm.complete(
         task=model_router.OUTREACH_DRAFT,
-        system=("You write short, specific B2B outreach for Abdullah, who sells "
-                "SEO and legal-compliance audits. Rules you must follow: use "
+        system=(f"You write short, specific B2B outreach for {_sender()[0]}. "
+                f"Sign it \"{_sender()[1]}\". Rules you must follow: use "
                 "ONLY the findings given — never add a problem that is not "
                 "listed; no flattery, no 'I hope this finds you well', no "
                 "invented statistics; under 130 words; end with one simple "

@@ -97,7 +97,10 @@ PLANS: dict[str, Plan] = {
         clients=1, audits_per_month=5, ai_calls_per_month=50,
         keeps_history_days=30,
         features=(
-            "Full SEO audit — technical, local and legal",
+            # The cockpit first: it is what every plan is, and the audit is
+            # one of the things it does.
+            "Your own AI cockpit: leads, content, voice and finance",
+            "Full website audit — technical, local and legal",
             "Legal compliance check for all 9 jurisdictions",
             "Ready-to-paste schema markup",
             "1 business",
@@ -112,7 +115,7 @@ PLANS: dict[str, Plan] = {
             "Everything in Free",
             "3 businesses",
             "PDF reports you can hand to a client",
-            "Content drafts in the market language",
+            "Content drafts in 12 languages",
         ),
         note="Requires a valid student email or proof of enrolment."),
     "individual": Plan(
@@ -122,9 +125,8 @@ PLANS: dict[str, Plan] = {
         features=(
             "Everything in Student",
             "10 businesses",
-            "24/7 monitoring with regression alerts",
+            "Sites re-checked around the clock, regressions flagged",
             "Lead funnel and CRM",
-            "Priority model routing",
         )),
     "enterprise": Plan(
         "enterprise", "Enterprise", 20.0,
@@ -134,9 +136,6 @@ PLANS: dict[str, Plan] = {
             "Everything in Individual",
             "Unlimited businesses",
             "Unlimited audits and AI usage",
-            "Full history retention",
-            "Custom branding on reports",
-            "API access",
         ),
         note="-1 means no enforced limit."),
     # Enterprise already has no enforced limit, so Agency isn't sold on a bigger
@@ -404,6 +403,15 @@ def consume(email: str, kind: str, cost: int = 1) -> dict:
     return verdict
 
 
+def refund(email: str, kind: str, cost: int = 1) -> None:
+    """Give back usage that bought nothing, such as an AI call no model
+    answered. Never below zero."""
+    with _lock:
+        acct = _accounts.get(email)
+        if acct:
+            acct["usage"][kind] = max(0, acct["usage"].get(kind, 0) - cost)
+
+
 # The public demo's account. `.invalid` is reserved (RFC 2606): nothing can be
 # mailed to it and nobody can sign up as it. It has no password, so nobody can
 # sign in as it either - only /api/demo/cockpit issues its sessions, and
@@ -456,6 +464,18 @@ def plan_for_client(client_id: str) -> str:
             if client_id and client_id in acct.get("client_ids", []):
                 return PLANS[acct["plan"]].name
     return ""
+
+
+def history_days_for_client(client_id: str) -> int:
+    """How many days of check history this business's plan keeps; -1 is all
+    of it. A business the founder onboards belongs to no plan and keeps all.
+    """
+    if not client_id:
+        return -1
+    with _lock:
+        owner = next((a for a in _accounts.values()
+                      if client_id in a.get("client_ids", [])), None)
+    return PLANS[owner["plan"]].keeps_history_days if owner else -1
 
 
 def all_emails() -> list:
@@ -725,13 +745,56 @@ def apply_paddle_event(event: dict) -> dict:
                     actor="billing", severity="warn")
         return {"ok": True, "unmatched": problem, "subscription_id": sub_id}
 
-    account = set_plan(email, plan if status in _ACTIVE else "free",
-                       subscription_id=sub_id, status=status)
+    # One account can hold more than one subscription at Paddle: an upgrade
+    # opens the new one before the old one is cancelled, and the email on a
+    # checkout is typed into a browser, so a stranger can open and cancel a
+    # subscription in someone else's name. The account's plan is therefore
+    # the best subscription still running - never simply whatever the last
+    # event said, or cancelling any subscription would end a paid plan.
+    acct = _accounts.get(email) or {}
+    held = str(acct.get("subscription_id") or "")
+    every = dict(state.get("running") or {})
+    running = dict(every.get(email) or {})
+    if (not running and held and not held.startswith("granted")
+            and acct.get("plan") in PLANS and acct.get("plan") != "free"
+            and acct.get("status") in _ACTIVE):
+        running[held] = acct["plan"]      # subscribed before this was tracked
+
     state["seen"] = (seen + [event_id])[-500:] if event_id else seen
     state["last"] = {**last, sub_id: occurred or last.get(sub_id, "")}
+
+    if status in _ENDED and sub_id not in running:
+        db.put(_WEBHOOK_STATE, state)
+        return {"ok": True, "plan": acct.get("plan"), "status": acct.get("status"),
+                "ignored": "not a subscription this account is running on"}
+
+    if status in _ACTIVE:
+        running[sub_id] = plan
+    else:
+        running.pop(sub_id, None)
+    if running:
+        best = max(running, key=lambda s: (ORDER.index(running[s]), s == sub_id))
+        now_plan, now_sub = running[best], best
+        now_status = (status if best == sub_id
+                      else acct.get("status") if acct.get("status") in _ACTIVE
+                      else "active")
+    else:
+        now_plan, now_sub, now_status = "free", sub_id, status
+
+    if running:
+        every[email] = running
+    else:
+        every.pop(email, None)
+    state["running"] = every
     db.put(_WEBHOOK_STATE, state)
+
+    unchanged = (acct.get("plan") == now_plan and held == now_sub
+                 and acct.get("status") == now_status)
+    account = (public(email) if unchanged else
+               set_plan(email, now_plan, subscription_id=now_sub,
+                        status=now_status))
     return {"ok": True, "applied": kind, "plan": account.get("plan"),
-            "status": status}
+            "status": now_status}
 
 
 def processor_name() -> str:

@@ -1379,6 +1379,14 @@ def onboard_business(email: str, req: OnboardIn) -> dict:
     if not limited["allowed"]:
         raise HTTPException(status_code=429, detail=limited)
 
+    # The website is shown as a link on other screens, so it has to be a web
+    # address: "javascript:..." stored here would run when someone clicked it.
+    import re as _re
+    site = (req.website or "").strip()
+    if site and not _re.match(r"(https?://)?[^\s:/?#@]+\.[^\s:/?#@]+", site, _re.I):
+        raise HTTPException(status_code=400, detail=(
+            "Enter the website as a web address, like https://example.com."))
+
     verdict = billing.can_add_client(email)
     if not verdict["allowed"]:
         # 402 rather than 403: it isn't forbidden, it's a plan limit.
@@ -1721,24 +1729,54 @@ def account_report(cid: str, x_account_token: Optional[str] = Header(None)):
     return business_report_pdf(cid, email)
 
 
+def _pdf_response(pdf: bytes, business_name: str) -> Response:
+    """A PDF download named after the business.
+
+    HTTP headers are Latin-1, so a name in Urdu, Arabic or Chinese script
+    can't go into `filename=` as typed - it used to fail the whole download.
+    The plain name is ASCII and the real one rides in `filename*` (RFC 5987).
+    """
+    import re as _re
+    from urllib.parse import quote
+    name = ((business_name or "").strip().lower().replace(" ", "-")[:40]
+            or "report")
+    plain = _re.sub(r"[^a-z0-9._-]+", "", name).strip("-.") or "business"
+    full = quote(f"{name}-report.pdf", safe="")
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition":
+            f'attachment; filename="{plain}-report.pdf"; '
+            f"filename*=UTF-8''{full}"})
+
+
 def business_report_pdf(cid: str, email: str) -> Response:
     """The PDF report for one business, recorded against the subscriber who
-    downloaded it. Callers check ownership first; shared with api/mine.py."""
-    from ..core import analytics
+    downloaded it. Callers check ownership first; shared with api/mine.py.
+
+    Built from the audit on file. Crawling again on every download let a
+    plan that had used its audits (and the read-only demo account) make
+    Titan fetch a site as often as the link was opened. Only a business with
+    no audit yet gets one here, and it's charged like any other.
+    """
+    from ..core import analytics, billing
     analytics.record(email, analytics.DOWNLOADED_REPORT, client_id=cid)
     rec = clients.get(cid)
     if not rec:
         raise HTTPException(status_code=404, detail="Not found")
-    seo = client_seo.audit(rec.get("website", ""),
-                           business_name=rec.get("business_name", ""),
-                           city=rec.get("city", ""),
-                           country=rec.get("country", ""),
-                           industry=rec.get("industry", ""))
+    seo = rec.get("last_audit")
+    if not seo:
+        if rec.get("website"):
+            verdict = billing.consume(email, "audits")
+            if not verdict["allowed"]:
+                raise HTTPException(status_code=402, detail=verdict)
+        seo = client_seo.audit(rec.get("website", ""),
+                               business_name=rec.get("business_name", ""),
+                               city=rec.get("city", ""),
+                               country=rec.get("country", ""),
+                               industry=rec.get("industry", ""))
+        clients.update_raw(cid, last_audit=seo)
+        persistence.save(STORE)
     pdf = client_report.build(clients.public(cid), seo, social=_social_pack(rec))
-    fname = (rec.get("business_name", "report").lower()
-             .replace(" ", "-")[:40] + "-report.pdf")
-    return Response(content=pdf, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    return _pdf_response(pdf, rec.get("business_name", ""))
 
 
 @router.get("/self-seo", tags=["billing"])
@@ -1900,7 +1938,7 @@ def customer_create_lead(req: CustomerLeadIn,
     from ..core import crm
     email = _account_or_401(x_account_token)
     lead = crm.new_lead(
-        lead_id=STORE.new_id("lead"), account=email,
+        lead_id=crm.fresh_id(STORE.leads), account=email,
         name=req.name, source=req.source, contact=req.contact,
         note=req.note, website=req.website,
         created_at=now().isoformat(), updated_at=now().isoformat())
@@ -2860,7 +2898,12 @@ def client_schema(cid: str) -> dict:
 
 # ---- client-facing ---------------------------------------------------------
 @router.post("/client/login", tags=["clients"])
-def client_login(payload: ClientLoginIn) -> dict:
+def client_login(payload: ClientLoginIn, request: Request) -> dict:
+    # It checks a password, so it gets the same limit as the other two logins.
+    from ..core import ratelimit
+    verdict = ratelimit.check("login", ratelimit.identity_for(request))
+    if not verdict["allowed"]:
+        raise HTTPException(status_code=429, detail=verdict)
     token = clients.authenticate(payload.username, payload.password)
     if not token:
         raise HTTPException(status_code=401, detail="Wrong username or password")
@@ -2940,18 +2983,18 @@ def client_report_pdf(x_client_token: Optional[str] = Header(None)):
     """The PDF the client downloads."""
     cid = _client_from_header(x_client_token)
     rec = clients.get(cid) or {}
-    seo = client_seo.audit(rec.get("website", ""),
-                           business_name=rec.get("business_name", ""),
-                           city=rec.get("city", ""),
-                           country=rec.get("country", ""),
-                              industry=rec.get("industry", ""))
+    # From the audit on file when there is one: the watch refreshes it every
+    # few hours, and a crawl per click would let a portal login hammer a site.
+    seo = rec.get("last_audit") or client_seo.audit(
+        rec.get("website", ""),
+        business_name=rec.get("business_name", ""),
+        city=rec.get("city", ""),
+        country=rec.get("country", ""),
+        industry=rec.get("industry", ""))
     pdf = client_report.build(clients.public(cid), seo, social=_social_pack(rec))
     clients.log_activity(cid, "report", "Website & visibility report generated")
     persistence.save(STORE)
-    fname = (rec.get("business_name", "report").lower()
-             .replace(" ", "-")[:40] + "-report.pdf")
-    return Response(content=pdf, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    return _pdf_response(pdf, rec.get("business_name", ""))
 
 
 @router.get("/admin/clients/{cid}/report.pdf", tags=["clients"])
@@ -2965,10 +3008,7 @@ def admin_report_pdf(cid: str):
                            country=rec.get("country", ""),
                               industry=rec.get("industry", ""))
     pdf = client_report.build(clients.public(cid), seo, social=_social_pack(rec))
-    fname = (rec.get("business_name", "report").lower()
-             .replace(" ", "-")[:40] + "-report.pdf")
-    return Response(content=pdf, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    return _pdf_response(pdf, rec.get("business_name", ""))
 
 
 @router.get("/client/content", tags=["clients"])

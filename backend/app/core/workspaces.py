@@ -20,13 +20,15 @@ from ..domain.network import AGENT_NETWORK
 from ..store import AgentRuntime, Store, now
 
 WAITING = "Waiting for your first business - add one in Clients"
+# The idle line last written to each subscriber's agents.
+_labels: dict = {}
 
 _METRICS = ("mrr", "traffic", "pipeline_value", "customers", "conversion_rate")
 # Fields that survive a restart: the same ones the founder's Store keeps, plus
 # War Room research and content packs, since nothing regenerates those for a
 # subscriber.
 _DURABLE = ("metrics", "revenue_entries", "expenses", "leads", "decisions",
-            "intel", "deliverables", "jobs")
+            "intel", "deliverables", "jobs", "posts")
 _KEEP_DELIVERABLES = 50
 
 _lock = threading.RLock()
@@ -62,6 +64,21 @@ def _restore(ws: Store, snap: dict) -> None:
         ws.deliverables = snap["deliverables"]
     if isinstance(snap.get("jobs"), dict):
         ws.jobs = snap["jobs"]
+    # Their queue of posts. Titan never posts for a subscriber, so the queue is
+    # the only copy of what they wrote and scheduled.
+    from ..engines import publisher
+    publisher.import_posts(ws, snap.get("posts"))
+    ws.keep_ids_clear_of(ws.restored_ids())
+
+
+def _standing(email: str) -> str:
+    """What this subscriber's idle agents say they are doing."""
+    from . import billing, clients
+    for cid in billing.owned_clients(email):
+        name = (clients.get(cid) or {}).get("business_name")
+        if name:
+            return f"Standing by for {name}"
+    return WAITING
 
 
 def for_account(email: str) -> Store:
@@ -75,7 +92,18 @@ def for_account(email: str) -> Store:
             if snap:
                 _restore(ws, snap)
             _spaces[email] = ws
-        return ws
+    # "Waiting for your first business" has to stop being said once there is
+    # one. Only agents still showing the idle line are touched, so one that is
+    # reporting real work keeps saying so.
+    label = _standing(email)
+    with _lock:
+        was = _labels.get(email, WAITING)
+        if was != label:
+            for runtime in ws.agents.values():
+                if runtime.current_task in (WAITING, was):
+                    runtime.current_task = label
+            _labels[email] = label
+    return ws
 
 
 def touch(email: str) -> None:
@@ -84,6 +112,7 @@ def touch(email: str) -> None:
 
 
 def export_state() -> dict:
+    from ..engines import publisher
     with _lock:
         out = dict(_pending)
         for email, ws in _spaces.items():
@@ -98,6 +127,7 @@ def export_state() -> dict:
                 "deliverables": dict(list(ws.deliverables.items())[-_KEEP_DELIVERABLES:]),
                 # Their Job Radar profile and finds.
                 "jobs": ws.jobs,
+                "posts": publisher.export_posts(ws),
             }
         return out
 
@@ -117,3 +147,4 @@ def reset() -> None:
         _spaces.clear()
         _pending.clear()
         _last_seen.clear()
+        _labels.clear()

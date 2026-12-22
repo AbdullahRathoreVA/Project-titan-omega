@@ -140,6 +140,16 @@ def discover(query: str, limit: int = 8,
                 "candidates": [], "live": False}
 
     if not research.available():
+        from ..core import cockpit_scope
+        if cockpit_scope.customer_email():
+            # A subscriber can't set server keys, so naming one is a dead end.
+            return {
+                "ok": False, "live": False, "candidates": [],
+                "reason": ("Web search is not switched on for this Titan "
+                           "yet, so no prospects were found. Nothing is "
+                           "invented here. You can still add leads by hand "
+                           "below."),
+            }
         return {
             "ok": False,
             "live": False,

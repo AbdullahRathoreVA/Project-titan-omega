@@ -21,7 +21,35 @@ from . import client_seo
 
 # How often each client is re-checked. Slow on purpose: these are real sites.
 DEFAULT_INTERVAL = 6 * 3600          # 6 hours
-MAX_HISTORY = 40                     # per client, bounded so state stays small
+MAX_HISTORY = 40                     # recent checks kept in full, per client
+RECENT_DAYS = 10                     # older than this, one check a day is kept
+LONGEST_DAYS = 730                   # the ceiling, even for "full history"
+
+
+def retain(history: list, keep_days: int, at: Optional[float] = None) -> list:
+    """The checks a plan keeps: every recent one, then one a day, back as far
+    as the plan's history goes.
+
+    The plans are sold on days of history, so that is what decides how far
+    back a business's score trend reaches. `keep_days` of -1 is "full
+    history", which still stops at LONGEST_DAYS so the state file stays small.
+    """
+    at = time.time() if at is None else at
+    limit = LONGEST_DAYS if keep_days is None or keep_days < 0 else min(
+        keep_days, LONGEST_DAYS)
+    older, recent, days = [], [], set()
+    for h in history:                        # oldest first
+        age = (at - float(h.get("ts") or 0)) / 86400
+        if age > limit:
+            continue
+        if age <= RECENT_DAYS:
+            recent.append(h)
+            continue
+        day = int(float(h["ts"]) // 86400)
+        if day not in days:
+            days.add(day)
+            older.append(h)
+    return older + recent[-MAX_HISTORY:]
 
 # What's worth interrupting someone for.
 ESCALATE = {
@@ -159,8 +187,8 @@ def check_client(cid: str) -> dict:
     changes = diff(previous, current)
 
     history.append({"ts": time.time(), "fingerprint": current})
-    if len(history) > MAX_HISTORY:
-        del history[:len(history) - MAX_HISTORY]
+    from ..core import billing
+    history = retain(history, billing.history_days_for_client(cid))
 
     clients.update_raw(cid, watch_history=history, last_audit=audit,
                        last_watch=time.time())

@@ -1,7 +1,7 @@
 """Who a request is billed to, and whether they may spend.
 
-Every plan declares `ai_calls_per_month` (Free 50, Individual 500, Business
-3000, Enterprise unlimited). Metering happens in one place, `llm.complete()`,
+Every plan declares `ai_calls_per_month` (Free 50, Student 500, Individual
+3000, Enterprise and Agency unlimited). Metering happens in one place, `llm.complete()`,
 so no model call can skip it. This module connects "who is calling" to "what
 they may spend", so core/llm.py doesn't need to know about billing.
 
@@ -68,6 +68,18 @@ def spend(kind: str = AI_CALLS, cost: int = 1) -> dict:
                 "reason": f"quota check failed: {type(exc).__name__}"}
     return {"metered": True, "allowed": bool(verdict.get("allowed")),
             "reason": verdict.get("reason", ""), "account": email}
+
+
+def refund(kind: str = AI_CALLS, cost: int = 1) -> None:
+    """Undo one spend() for whoever this request belongs to. Never raises."""
+    email = current()
+    if not email:
+        return
+    try:
+        from . import billing
+        billing.refund(email, kind, cost)
+    except Exception:                                          # noqa: BLE001
+        pass
 
 
 def no_answer_note(founder_text: str) -> str:

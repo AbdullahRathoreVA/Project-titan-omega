@@ -128,7 +128,7 @@ i{color:#22d3ee;font-style:normal}</style>
 This page will try again by itself in a few seconds.</p></div></body></html>`;
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
 
     // Serving real content over plain HTTP is exactly why browsers showed
@@ -164,6 +164,13 @@ export default {
     // absolute URL it builds points at the custom domain rather than the Space.
     headers.set("X-Forwarded-Host", url.hostname);
     headers.set("X-Forwarded-Proto", "https");
+    // Rate limits are keyed on CF-Connecting-IP, which only means something on
+    // a request that came through here: the Space can also be called directly
+    // with any address typed into that header. With the TITAN_EDGE_SECRET
+    // secret set on this Worker and on the Space, the app trusts the header
+    // only when it carries this stamp. A visitor can never set it themselves.
+    headers.delete("X-Titan-Edge");
+    if (env && env.TITAN_EDGE_SECRET) headers.set("X-Titan-Edge", env.TITAN_EDGE_SECRET);
 
     // The service worker script must never come from Cloudflare's cache: a fix
     // to it would otherwise take hours to reach browsers.

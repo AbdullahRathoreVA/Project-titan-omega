@@ -96,11 +96,24 @@ def identity_for(request) -> str:
     Behind the Cloudflare Worker the socket peer is Cloudflare, so the real
     address comes from CF-Connecting-IP. It's used as a dict key for at most
     an hour and never persisted; Titan doesn't store visitor addresses.
+
+    Those headers are only as trustworthy as whoever sent them: the host can
+    also be reached directly, where a caller writes any address they like and
+    gets a fresh limit with every request. With TITAN_EDGE_SECRET set (the
+    same value as the Worker's secret of that name), the headers count only
+    on requests the Worker stamped; anything else is keyed on the peer.
     """
     try:
+        peer = request.client.host if request.client else "unknown"
+        secret = os.getenv("TITAN_EDGE_SECRET", "").strip()
+        if secret:
+            import hmac
+            stamp = request.headers.get("x-titan-edge", "")
+            if not hmac.compare_digest(stamp.encode(), secret.encode()):
+                return peer
         return (request.headers.get("cf-connecting-ip")
                 or request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-                or (request.client.host if request.client else "unknown"))
+                or peer)
     except Exception:
         return "unknown"
 

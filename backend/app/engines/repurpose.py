@@ -45,8 +45,16 @@ def _team() -> str:
     return f"You are the content team for {owner.describe(businesses)}. "
 
 
+# The languages the content factory writes in: the same twelve Titan speaks.
+LANGUAGES = {
+    "en": "English", "ur": "Urdu (اردو)", "hi": "Hindi", "ar": "Arabic",
+    "es": "Spanish", "fr": "French", "de": "German", "zh": "Chinese",
+    "ja": "Japanese", "tr": "Turkish", "pt": "Portuguese", "ru": "Russian",
+}
+
+
 def repurpose(idea: str, lang: str = "en", store: Store = STORE) -> Dict[str, str]:
-    lang_name = "Urdu (اردو)" if lang == "ur" else "English"
+    lang_name = LANGUAGES.get(str(lang or "en").lower()[:2], "English")
     raw = llm.complete(
         task=model_router.REPURPOSE,
         system=_team() + _PROMPT + f" Write everything in {lang_name}.",

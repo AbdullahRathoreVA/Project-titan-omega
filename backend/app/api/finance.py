@@ -181,7 +181,7 @@ class LeadCreate(BaseModel):
 def create_lead(req: LeadCreate) -> dict:
     from ..core import crm
     lead = crm.new_lead(
-        lead_id=STORE.new_id("lead"), account=_owner(),
+        lead_id=crm.fresh_id(_leads()), account=_owner(),
         name=req.name, source=req.source, contact=req.contact, note=req.note,
         created_at=now().isoformat(), updated_at=now().isoformat())
     _leads()[lead["id"]] = lead
@@ -264,7 +264,7 @@ def discover_leads(req: LeadDiscover, request: Request) -> dict:
     created = []
     for c in found["candidates"]:
         lead = crm.new_lead(
-            lead_id=STORE.new_id("lead"), account=_owner(),
+            lead_id=crm.fresh_id(_leads()), account=_owner(),
             name=c["name"], source="discovered", contact=c["website"],
             note=(c["why"] or ""), website=c["website"],
             created_at=now().isoformat(), updated_at=now().isoformat())
@@ -275,7 +275,13 @@ def discover_leads(req: LeadDiscover, request: Request) -> dict:
     # crawls someone's website.
     researched = 0
     if req.research:
+        owner = _owner()
         for lead in created[:req.research_limit]:
+            # Each one is a crawl, so a subscriber's comes out of their audits.
+            if owner:
+                from ..core import billing
+                if not billing.consume(owner, "audits")["allowed"]:
+                    break
             res = outreach.research(lead)
             lead["research"] = res
             lead["draft"] = outreach.draft(lead, res, req.lang)
@@ -317,6 +323,19 @@ def research_lead(lead_id: str, req: LeadResearch | None = None) -> dict:
         lead = crm.require_owned(_leads(), lead_id, _owner())
     except crm.NotYours:
         raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Research crawls the lead's site: the same work as an audit, so a
+    # subscriber's is limited and charged like one. Without this a plan at its
+    # audit limit could still have Titan crawl any address, as often as asked.
+    owner = _owner()
+    if owner and outreach.find_website(lead):
+        from ..core import billing, ratelimit
+        limited = ratelimit.check("onboard", owner)
+        if not limited["allowed"]:
+            raise HTTPException(status_code=429, detail=limited)
+        verdict = billing.consume(owner, "audits")
+        if not verdict["allowed"]:
+            raise HTTPException(status_code=402, detail=verdict)
 
     lang = (req.lang if req else "en") or "en"
     res = outreach.research(lead)

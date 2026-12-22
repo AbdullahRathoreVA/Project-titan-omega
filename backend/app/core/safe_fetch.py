@@ -93,6 +93,29 @@ def check(url: str) -> str:
     return url.strip()
 
 
+def checked_request(send, url: str, *, max_hops: int = 3, **kw):
+    """One httpx GET whose every redirect hop is validated first.
+
+    `send` is the `get` of a client built with follow_redirects=False. httpx follows
+    redirects without asking, so checking only the address the customer
+    typed lets a public site bounce Titan to an internal one and read the
+    answer back. The caller's headers (credentials) go to the first host
+    only; httpx's own redirect handling drops them the same way.
+    """
+    current = check(url)
+    first_host = urllib.parse.urlparse(current).hostname
+    for _ in range(max_hops + 1):
+        r = send(current, **kw)
+        where = (getattr(r, "headers", None) or {}).get("location")
+        if getattr(r, "status_code", 200) not in (301, 302, 303, 307, 308) or not where:
+            return r
+        current = check(urllib.parse.urljoin(current, where))
+        kw.pop("params", None)            # the Location already carries its query
+        if urllib.parse.urlparse(current).hostname != first_host:
+            kw.pop("headers", None)
+    raise BlockedURL("That address redirects too many times.")
+
+
 def fetch(url: str, *, user_agent: str, timeout: float,
           max_bytes: int = MAX_BYTES) -> tuple[Optional[str], Optional[str], int]:
     """Fetch a user-supplied URL safely. Returns (html, error, status).

@@ -235,7 +235,7 @@ def marketing_debate(topic: str = "", store: Store = STORE) -> dict:
         critiques.append({"name": name, "note": note})
 
     critique_text = "\n".join(f"{c['name']}: {c['note']}" for c in critiques)
-    decision = llm.complete(
+    answered = llm.complete(
         system=(
             "You are the Head of Marketing. Your team pitched competing ideas and the "
             "CFO + Risk Officer critiqued them (all below). Pick the strongest idea or "
@@ -245,8 +245,22 @@ def marketing_debate(topic: str = "", store: Store = STORE) -> dict:
         ),
         prompt=f"Team pitches:\n{debate}\n\nCouncil critiques:\n{critique_text}\n\nGoal: {goal}",
         max_tokens=500,
-    ) or quota.no_answer_note(
+    )
+    decision = answered or quota.no_answer_note(
         "Decision pending — add a free LLM key (GROQ_API_KEY) to run the war room.")
+
+    if not answered:
+        # No model answered, so the council decided nothing: nothing is filed
+        # as a decision, no milestone is ticked, and the confidence is
+        # unknown, not a default that looks measured.
+        return {
+            "goal": goal,
+            "proposals": proposals,
+            "critiques": critiques,
+            "decision": decision,
+            "confidence": None,
+            "answered": False,
+        }
 
     import re as _re
 

@@ -168,6 +168,7 @@ def load(store: Store = STORE) -> None:
         decisions = data.get("decisions")
         if isinstance(decisions, list):
             store.decisions = decisions
+        store.keep_ids_clear_of(store.restored_ids())
         learned = data.get("learning")
         if isinstance(learned, dict):
             learning.import_state(learned)

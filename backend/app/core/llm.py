@@ -357,6 +357,19 @@ def complete(system: str, prompt: str, max_tokens: int = 1500,
         _LAST_ERROR = verdict.get("reason") or "monthly AI limit reached"
         return None
 
+    # A call nobody answered bought nothing, so it's given back. Otherwise an
+    # outage (or a deployment with no key) empties a customer's monthly
+    # allowance while they watch "the AI could not be reached".
+    text = _ask(system, prompt, max_tokens, task)
+    if text is None and verdict.get("metered"):
+        quota.refund(quota.AI_CALLS)
+    return text
+
+
+def _ask(system: str, prompt: str, max_tokens: int, task) -> Optional[str]:
+    """The provider chain behind complete(): the text, or None."""
+    global _LAST_ERROR
+
     chain = _provider_chain()
     if not chain:
         _LAST_ERROR = "no LLM provider configured"

@@ -119,6 +119,31 @@ def publish(post_id: str, store: Store = STORE) -> dict:
     return post
 
 
+_KEEP_POSTS = 100
+
+
+def export_posts(store: Store) -> list:
+    """The newest posts as plain JSON, for the state file."""
+    rows = sorted(store.posts.values(), key=lambda p: p["created_at"])[-_KEEP_POSTS:]
+    return [{**p,
+             "scheduled_at": p["scheduled_at"].isoformat(),
+             "created_at": p["created_at"].isoformat()} for p in rows]
+
+
+def import_posts(store: Store, rows) -> None:
+    """Put saved posts back. A row that doesn't parse is skipped, not fatal."""
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        try:
+            post = {**row,
+                    "scheduled_at": datetime.fromisoformat(row["scheduled_at"]),
+                    "created_at": datetime.fromisoformat(row["created_at"])}
+            store.posts[str(post["id"])] = post
+        except (KeyError, TypeError, ValueError):
+            continue
+
+
 def due(store: Store = STORE) -> List[dict]:
     """Scheduled posts whose time has come and that haven't gone out yet."""
     t = datetime.now(timezone.utc)

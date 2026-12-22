@@ -43,6 +43,22 @@ class NotYours(PermissionError):
     """
 
 
+def fresh_id(leads: dict) -> str:
+    """An id that no lead in this table has.
+
+    Every account's leads share one table, so the id can't come from a
+    counter that belongs to one store: two subscribers' workspaces both count
+    from 1, as does the founder's after every restart, and the second
+    "lead-00002" would replace the first.
+    """
+    import uuid
+    with _lock:
+        while True:
+            lead_id = f"lead-{uuid.uuid4().hex[:12]}"
+            if lead_id not in leads:
+                return lead_id
+
+
 def owner_of(lead: dict) -> str:
     """Who owns this lead. A missing field means the founder."""
     return str((lead or {}).get("account") or FOUNDER)

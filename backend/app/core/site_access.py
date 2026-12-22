@@ -243,15 +243,16 @@ def verify(provider: str, site_url: str, username: str,
         import httpx
         from . import safe_fetch
 
-        try:
-            safe_fetch.check(site_url)
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
-
         token = _b64.b64encode(f"{username}:{secret}".encode()).decode()
-        with httpx.Client(timeout=20.0, follow_redirects=True) as c:
-            r = c.get(f"{site_url}/wp-json/wp/v2/users/me?context=edit",
-                      headers={"Authorization": f"Basic {token}"})
+        try:
+            # Every hop is validated, not just the address that was typed.
+            with httpx.Client(timeout=20.0, follow_redirects=False) as c:
+                r = safe_fetch.checked_request(
+                    c.get,
+                    f"{site_url}/wp-json/wp/v2/users/me?context=edit",
+                    headers={"Authorization": f"Basic {token}"})
+        except safe_fetch.BlockedURL as e:
+            return {"ok": False, "error": str(e)}
         if r.status_code == 401:
             return {"ok": False, "error": (
                 "WordPress rejected those details. Check the username is your "

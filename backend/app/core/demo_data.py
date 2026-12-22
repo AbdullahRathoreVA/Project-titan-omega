@@ -82,6 +82,21 @@ def is_revenue_event(e: dict) -> bool:
     return e.get("kind") == "revenue" or "REAL ORDER" in str(e.get("message", ""))
 
 
+def guest_may_see(e: dict, store) -> bool:
+    """Whether a feed line may reach a public demo visitor.
+
+    The feed carries what the founder did and typed: lead names, expenses,
+    instructions to agents. Only the lines Titan writes by itself are shown -
+    start-up messages, the agents' own activity and their hand-offs.
+    """
+    if is_revenue_event(e):
+        return False
+    kind = e.get("kind")
+    if kind in ("system", "handoff"):
+        return True
+    return kind == "activity" and e.get("actor") in getattr(store, "agents", {})
+
+
 def _iso(days_ago: int) -> str:
     return (now() - timedelta(days=days_ago)).isoformat()
 
@@ -456,8 +471,8 @@ def guest_payload(path: str, limit: int = 50) -> Optional[Any]:
     if path == "/api/feed":
         out = []
         for e in STORE.recent_feed(limit):
-            # Never let real order/revenue lines into the public demo.
-            if is_revenue_event(e):
+            # Never let the founder's own lines into the public demo.
+            if not guest_may_see(e, STORE):
                 continue
             ev = dict(e)
             ts = ev.get("timestamp")
