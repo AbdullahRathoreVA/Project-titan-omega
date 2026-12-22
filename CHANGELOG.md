@@ -3,6 +3,38 @@
 Notable changes, newest first. The full history is in `git log`; this starts
 where the product began taking payments.
 
+## 2026-12-23
+
+What the audit left unbuilt.
+
+**Added**
+
+- A plan now unlocks what its price list says, and nothing below it does:
+  PDF reports and content in other languages from Student, around-the-clock
+  monitoring and the lead finder from Individual, a client's own logo from
+  Agency. A refused click says which plan has the feature and what it costs,
+  and the account panel lists what the current plan includes.
+- An Agency subscriber sets each client's logo themselves, from the Clients
+  tab. The report fetches a logo through the same address check as every
+  other address a customer types.
+- Fix site: a subscriber connects their WordPress site from the Clients tab,
+  reads each proposed change beside what is live now, and approves, applies
+  or undoes it. The routes existed; there was no screen.
+- Research on each lead in the CRM: audits the lead's own site and drafts a
+  first message from what it found. Titan sends nothing.
+- The Student plan asks for a school or university address at checkout.
+- `/llms.txt`, written from the plan table.
+
+**Fixed**
+
+- Opening a checkout is rate limited.
+- The automation secret is compared in constant time.
+- An email sign-in tries the subscriber door first; it used to cost every
+  subscriber a refused attempt at the owner's door.
+- 3D scenes hold still, and the 3D opening is skipped, when the device asks
+  for reduced motion.
+- Nineteen inputs that had only a placeholder are named for screen readers.
+
 ## 2026-12-22
 
 A full audit of the app, and what it found.
