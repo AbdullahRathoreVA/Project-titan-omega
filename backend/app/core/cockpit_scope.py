@@ -52,6 +52,9 @@ ALLOWED: Tuple[Tuple[str, str], ...] = (
     ("GET", r"/api/mine/clients/[^/]+/report\.pdf"),
     ("POST", r"/api/mine/clients/[^/]+/watch"),
     ("POST", r"/api/mine/clients/[^/]+/logo"),
+    ("GET", r"/api/mine/clients/[^/]+/news"),
+    ("POST", r"/api/mine/clients/[^/]+/news"),
+    ("GET", r"/api/mine/news"),
     ("GET", r"/api/mine/watch"),
     ("GET", r"/api/mine/discovery"),
     # Voice. api/voice.py makes the subscriber the session owner, so they only

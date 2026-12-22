@@ -65,6 +65,7 @@ import Customers from "./Customers";
 import { MyCustomers } from "./MyCustomers";
 import { AICity } from "./AICity";
 import { BootSequence } from "./BootSequence";
+import FirstSteps from "./FirstSteps";
 import { KnowledgeGraph } from "./KnowledgeGraph";
 import { MissionControl } from "./MissionControl";
 import { ProgressStrip } from "./ProgressStrip";
@@ -522,6 +523,12 @@ export function CommandCenter({
               </button>
               .
             </div>
+          )}
+
+          {/* Once they have a business, what to try next - ticked off from
+              their real data, gone when all of it is done. */}
+          {customer && !isDemo() && hasBusiness && (
+            <FirstSteps view={view} onGo={(v) => setView(v as typeof view)} />
           )}
 
           {/* View switcher.

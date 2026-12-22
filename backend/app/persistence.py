@@ -40,6 +40,7 @@ def save(store: Store = STORE) -> None:
     if store is STORE:
         store = founder_store()
     try:
+        from .engines import client_news, publisher
         data = {
             "metrics": {k: float(v) for k, v in store.metrics.items()},
             "revenue_entries": store.revenue_entries,
@@ -89,6 +90,13 @@ def save(store: Store = STORE) -> None:
             # Which Telegram chat belongs to which subscriber. Losing it would answer a
             # linked chat as a stranger's.
             "telegram_links": telegram_links.export_state(),
+            # The founder's own queue of posts. With no publishing webhook the
+            # queue is the only copy of an approved post, and a restart used to
+            # empty it. Subscribers' queues ride in "workspaces" above.
+            "posts": publisher.export_posts(store),
+            # The last headlines found for each business, so a restart does not
+            # show every client as "not checked yet" for three hours.
+            "client_news": client_news.export_state(),
         }
         # One transaction for every subsystem, so a crash mid-write can't leave a
         # half-written state behind.
@@ -168,7 +176,12 @@ def load(store: Store = STORE) -> None:
         decisions = data.get("decisions")
         if isinstance(decisions, list):
             store.decisions = decisions
+        # Before the id counter is moved on, so a new post can't take a restored
+        # one's id.
+        from .engines import client_news, publisher
+        publisher.import_posts(store, data.get("posts"))
         store.keep_ids_clear_of(store.restored_ids())
+        client_news.import_state(data.get("client_news"))
         learned = data.get("learning")
         if isinstance(learned, dict):
             learning.import_state(learned)

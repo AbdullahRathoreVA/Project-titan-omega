@@ -15,9 +15,10 @@ import { motion } from "framer-motion";
 import { adminFetch, errorText } from "@/lib/api";
 import { isCustomer } from "@/lib/session";
 import {
-  AlertTriangle, Building2, Euro, FileText, ImageIcon, Loader2, Plus,
+  AlertTriangle, Building2, Euro, FileText, ImageIcon, Loader2, Newspaper, Plus,
   RefreshCw, Search, ShieldAlert, Trash2, TrendingUp, Wrench,
 } from "lucide-react";
+import NewsPanel from "./NewsPanel";
 import SiteFix from "./SiteFix";
 
 type Metrics = {
@@ -76,6 +77,25 @@ export default function ClientCommand() {
   const [fixing, setFixing] = useState<Client | null>(null);
   const [logoFor, setLogoFor] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  // The business whose news is open, and how many headlines name each business.
+  const [newsFor, setNewsFor] = useState("");
+  const [mentions, setMentions] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    let alive = true;
+    api("/admin/news")
+      .then(async (r) => {
+        if (!r.ok || !alive) return;
+        const d = (await r.json()) as { mentions?: Record<string, number> };
+        setMentions(d.mentions ?? {});
+      })
+      .catch(() => {
+        // The badge is a hint; the panel itself reports a failed search.
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [form, setForm] = useState({
     business_name: "", username: "", password: "", website: "",
     instagram: "", industry: "Restaurant", city: "", country: "Germany",
@@ -452,6 +472,22 @@ export default function ClientCommand() {
                       <Wrench className="h-3 w-3" /> Fix site
                     </button>
                   )}
+                  <button
+                    onClick={() => setNewsFor(newsFor === c.id ? "" : c.id)}
+                    aria-expanded={newsFor === c.id}
+                    title="What the news says about this business, its trade and its city"
+                    className="flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-sky-400/50 hover:text-sky-300"
+                  >
+                    <Newspaper className="h-3 w-3" /> News
+                    {mentions[c.id] > 0 && (
+                      <span
+                        className="rounded-full bg-rose-500/20 px-1.5 text-[9px] font-semibold text-rose-300"
+                        title={`${mentions[c.id]} headline${mentions[c.id] === 1 ? "" : "s"} naming this business`}
+                      >
+                        {mentions[c.id]}
+                      </span>
+                    )}
+                  </button>
                   {customer && (
                     <button
                       onClick={() => {
@@ -512,6 +548,7 @@ export default function ClientCommand() {
                     </p>
                   </form>
                 )}
+                {newsFor === c.id && <NewsPanel clientId={c.id} business={c.business_name} />}
               </div>
             ))}
           </div>

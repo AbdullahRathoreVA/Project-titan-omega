@@ -479,16 +479,21 @@ def list_posts() -> List[ScheduledPost]:
 
 @router.post("/posts", response_model=ScheduledPost, tags=["publishing"])
 def schedule_post(req: SchedulePostRequest) -> ScheduledPost:
-    return ScheduledPost(
-        **publisher.schedule(req.content, req.channels, req.image_url, req.scheduled_at, store=STORE)
-    )
+    post = publisher.schedule(req.content, req.channels, req.image_url,
+                              req.scheduled_at, store=STORE)
+    # Saved now, not at the next unrelated save: a queued post is the only
+    # copy of what was written.
+    persistence.save(STORE)
+    return ScheduledPost(**post)
 
 
 @router.post("/posts/{post_id}/publish", response_model=ScheduledPost, tags=["publishing"])
 def publish_post(post_id: str) -> ScheduledPost:
     if post_id not in STORE.posts:
         raise HTTPException(status_code=404, detail="Post not found")
-    return ScheduledPost(**publisher.publish(post_id, STORE))
+    post = publisher.publish(post_id, STORE)
+    persistence.save(STORE)
+    return ScheduledPost(**post)
 
 
 # --- live feed ------------------------------------------------------------
@@ -2019,6 +2024,115 @@ def account_usage(x_account_token: Optional[str] = Header(None)) -> dict:
     }
 
 
+# What a new subscriber does first, in the order that makes the cockpit useful.
+# `view` is the cockpit tab the step is done in.
+_FIRST_STEPS = (
+    ("business", "Add your business",
+     "Titan audits its website and builds everything else around it.", "clients"),
+    ("lead", "Save your first lead",
+     "Add one by hand in the CRM, or let the lead finder suggest some.", "crm"),
+    ("post", "Approve a post",
+     "Titan drafts it with an image; approving puts it in your queue.", "dashboard"),
+    ("research", "Scan your market",
+     "The War Room looks at competitors and what people search for.", "warroom"),
+    ("money", "Log an order or an expense",
+     "Finance turns it into revenue, profit and an invoice.", "finance"),
+)
+
+
+@router.get("/account/first-steps", tags=["billing"])
+def account_first_steps(x_account_token: Optional[str] = Header(None)) -> dict:
+    """The first things to do in a new workspace, ticked off from real data.
+
+    Every tick is read from what the subscriber actually has - a business, a
+    lead, a queued post - so nothing is marked done because a button was
+    pressed.
+    """
+    from ..core import billing, crm, workspaces
+    from ..store import founder_store
+    email = billing.resolve(x_account_token or "")
+    if not email:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    if billing.is_demo(email):
+        # The demo is everybody's; there is nobody to guide.
+        return {"steps": [], "done": 0, "total": 0}
+    ws = workspaces.for_account(email)
+    have = {
+        "business": bool(billing.owned_clients(email)),
+        # Leads are one table with an owner on each row, not a list per
+        # workspace; read it the way every other screen does.
+        "lead": bool(crm.visible_to(founder_store().leads, email)),
+        "post": bool(ws.posts),
+        "research": bool(ws.intel),
+        "money": bool(ws.revenue_entries or ws.expenses),
+    }
+    steps = [{"key": key, "title": title, "why": why, "view": view,
+              "done": have[key]} for key, title, why, view in _FIRST_STEPS]
+    return {"steps": steps, "done": sum(1 for s in steps if s["done"]),
+            "total": len(steps)}
+
+
+@router.get("/account/export", tags=["billing"])
+def account_export(x_account_token: Optional[str] = Header(None)):
+    """Everything Titan holds for this account, as one JSON file.
+
+    Titan checks other people's sites for GDPR; a subscriber should be able
+    to take their own data with them without writing to anybody. No password
+    hash, session or website credential is in here - `clients.public` and
+    `site_fix.public` already leave those out.
+    """
+    import json as _json
+    from datetime import timezone
+    from fastapi.responses import Response
+    from ..core import billing, crm, ratelimit, site_fix, workspaces
+    from ..engines import client_news
+    from ..store import founder_store
+    email = billing.resolve(x_account_token or "")
+    if not email:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    if billing.is_demo(email):
+        raise HTTPException(status_code=403, detail=(
+            "The demo holds no data of yours. Sign up free and your own "
+            "workspace can be downloaded here."))
+    limited = ratelimit.check("export", email)
+    if not limited["allowed"]:
+        raise HTTPException(status_code=429, detail=limited)
+    ws = workspaces.for_account(email)
+    businesses = []
+    for cid in billing.owned_clients(email):
+        rec = clients.public(cid)
+        if not rec:
+            continue
+        news = client_news.for_client(cid)
+        businesses.append({
+            **rec,
+            "news": news.get("items", []) if news.get("ok") else [],
+            "website_fixes": [site_fix.public(f["id"]) for f in site_fix.for_client(cid)],
+        })
+    data = {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "account": billing.public(email),
+        "businesses": businesses,
+        # One table with an owner on each row: only this account's rows.
+        "leads": list(crm.visible_to(founder_store().leads, email)),
+        "revenue": ws.revenue_entries,
+        "expenses": ws.expenses,
+        "posts": publisher.export_posts(ws),
+        "content": list(ws.deliverables.values()),
+        "market_research": ws.intel,
+        "job_radar": ws.jobs,
+        "decisions": ws.decisions,
+        "note": ("This is everything stored for your account. Passwords and "
+                 "website credentials are kept only as hashes or encrypted, "
+                 "and are not included. To have the account deleted, write "
+                 "to the address on the Contact page."),
+    }
+    body = _json.dumps(data, indent=2, default=str, ensure_ascii=False)
+    return Response(content=body, media_type="application/json", headers={
+        "Content-Disposition": 'attachment; filename="titan-omega-my-data.json"',
+        "Cache-Control": "no-store"})
+
+
 @router.post("/account/logout", tags=["billing"])
 def account_logout(x_account_token: Optional[str] = Header(None)) -> dict:
     """End this session."""
@@ -2825,6 +2939,8 @@ def admin_extend_trial(cid: str, days: int = Query(30)) -> dict:
 def admin_delete_client(cid: str) -> dict:
     if not clients.delete_client(cid):
         raise HTTPException(status_code=404, detail="Client not found")
+    from ..engines import client_news
+    client_news.forget(cid)
     persistence.save(STORE)
     return {"ok": True}
 
@@ -3081,13 +3197,24 @@ def news_watch() -> dict:
     return client_news.summary()
 
 
+@router.get("/admin/clients/{cid}/news", tags=["clients"])
+def stored_news_for_client(cid: str) -> dict:
+    """The headlines last found for one client, without searching again."""
+    from ..engines import client_news
+    if not clients.get(cid):
+        raise HTTPException(status_code=404, detail="Client not found")
+    return client_news.for_client(cid)
+
+
 @router.post("/admin/clients/{cid}/news", tags=["clients"])
 def news_for_client(cid: str) -> dict:
     """Force a news check for one client now."""
     from ..engines import client_news
     if not clients.get(cid):
         raise HTTPException(status_code=404, detail="Client not found")
-    return client_news.check_client(cid)
+    snap = client_news.check_client(cid)
+    persistence.save(STORE)
+    return snap
 
 
 @router.get("/admin/clients/{cid}/evidence", tags=["clients"])

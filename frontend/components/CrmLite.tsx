@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronRight, Copy, Filter, Loader2, Plus, Search, Telescope, Trash2, Users } from "lucide-react";
+import { ChevronRight, Copy, Download, Filter, Loader2, Plus, Search, Telescope, Trash2, Users } from "lucide-react";
 import { api, takeRefusal } from "@/lib/api";
+import { downloadCsv, leadsCsv } from "@/lib/csv";
 import { isCustomer } from "@/lib/session";
 import type { LeadsState } from "@/lib/types";
 
@@ -291,7 +292,25 @@ export function CrmLite() {
             <Users className="h-4 w-4 text-hud-violet" strokeWidth={1.6} />
             <h2 className="text-sm font-medium text-slate-200">Leads Pipeline</h2>
           </div>
-          <span className="hud-label">new → contacted → replied → won</span>
+          <div className="flex items-center gap-3">
+            <span className="hud-label hidden sm:inline">new → contacted → replied → won</span>
+            {!!state?.items.length && (
+              <button
+                onClick={() => {
+                  // Today where the person is, not in UTC: after midnight in
+                  // Lahore the UTC date is still yesterday's.
+                  const d = new Date();
+                  const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+                    .map((n) => String(n).padStart(2, "0")).join("-");
+                  downloadCsv(`leads-${day}.csv`, leadsCsv(state.items));
+                }}
+                title="Download every lead as a spreadsheet file"
+                className="flex items-center gap-1 rounded-md border border-edge px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-hud-violet/50 hover:text-hud-violet"
+              >
+                <Download className="h-3 w-3" /> CSV
+              </button>
+            )}
+          </div>
         </header>
         <div className="space-y-3 p-3">
           <div className="flex flex-wrap items-center gap-2">

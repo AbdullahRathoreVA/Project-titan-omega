@@ -490,6 +490,11 @@ export const api = {
   approveNextPost: () =>
     post<{ scheduled_id: string; channels: string[]; next_post: NextPost }>("/next-post/approve"),
   regenerateNextPost: (topic = "") => post<NextPost>("/next-post/regenerate", { topic }),
+  // A draft that comments on a news headline. Sent as `headline`, not `topic`:
+  // the server treats it as somebody else's text and forbids putting the
+  // business inside the story.
+  draftPostFromHeadline: (headline: string) =>
+    post<NextPost>("/next-post/regenerate", { headline }),
 
   // action-taking agents
   act: (instruction: string) => post<CommandResponse>("/agent/act", { instruction }),

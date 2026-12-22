@@ -59,8 +59,11 @@ def _angle(kind: str, title: str, business: str) -> str:
     own trade wrong.
     """
     if kind == "brand":
-        return (f"Direct mention of {business}. Read it before the client does "
-                f"— a bad one is time-critical and a good one is a post.")
+        # The search matches the name, not the business: a bakery in another
+        # country can share it. Say what was matched and let a person decide.
+        return (f'Names "{business}". Check it is about this business - another '
+                f"one can share the name. If it is, a bad mention is "
+                f"time-critical and a good one is a post.")
     if kind == "local":
         return ("Local trade news. Posting about something happening in their "
                 "own city is the angle most likely to be seen by a buyer there.")
@@ -150,9 +153,15 @@ def cycle() -> int:
     return done
 
 
-def summary() -> dict:
+def summary(only: Optional[set] = None) -> dict:
+    """Every watched business, or just the ones in `only`.
+
+    A subscriber passes their own business ids; without it this is the
+    founder's view of everything.
+    """
     with _lock:
-        rows = [dict(v) for v in _watch.values()]
+        rows = [dict(v) for k, v in _watch.items()
+                if only is None or k in only]
     rows.sort(key=lambda r: -r.get("checked_at", 0))
     total_brand = sum(r.get("brand_mentions", 0) for r in rows)
     return {
@@ -160,6 +169,10 @@ def summary() -> dict:
         "brand_mentions": total_brand,
         "interval_hours": round(INTERVAL / 3600, 1),
         "recent": rows[:8],
+        # Every watched business, not just the newest eight, so a badge on
+        # each row can be right for a long list.
+        "mentions": {r.get("client_id", ""): r.get("brand_mentions", 0)
+                     for r in rows},
         "source": "Google News RSS — no API key, no quota, no bill.",
         "note": ("Nothing here is posted automatically. These are angles; a "
                  "human approves and sends. An auto-posted mistake, or a "
@@ -171,6 +184,28 @@ def for_client(client_id: str) -> dict:
     with _lock:
         return dict(_watch.get(client_id) or {"ok": False,
                                               "error": "Not checked yet"})
+
+
+def export_state() -> dict:
+    with _lock:
+        return {k: dict(v) for k, v in _watch.items()}
+
+
+def import_state(data) -> None:
+    """Put saved snapshots back. Anything that isn't a snapshot is skipped."""
+    if not isinstance(data, dict):
+        return
+    with _lock:
+        for cid, snap in data.items():
+            if (isinstance(cid, str) and isinstance(snap, dict)
+                    and isinstance(snap.get("items"), list)):
+                _watch[cid] = snap
+
+
+def forget(client_id: str) -> None:
+    """Drop a deleted business's headlines."""
+    with _lock:
+        _watch.pop(client_id, None)
 
 
 def reset() -> None:

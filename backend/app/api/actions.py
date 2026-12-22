@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import random
+import re
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -206,14 +207,16 @@ def _build_next_post(
     lang: str = "en",
     target: str = "auto",
     store: Store = STORE,
+    headline: str = "",
 ) -> dict:
     """Generate one ready-to-post draft: caption + a free AI image.
 
     Shared by the daily auto-content endpoint and the HUD "Next Post" card.
+    `headline` is a news headline a subscriber chose to comment on.
     """
     businesses = owner.subscriber_businesses()
     if businesses is not None:
-        return _subscriber_next_post(businesses, topic, lang, store)
+        return _subscriber_next_post(businesses, topic, lang, store, headline)
     cm = os.getenv("CAREERMIND_URL", "https://careermind2026-career-mind.hf.space")
     upwork = os.getenv("UPWORK_PROFILE_URL", UPWORK_PROFILE_URL).strip()
     # Titan is the product being marketed, so it's the default and needs no
@@ -302,7 +305,45 @@ def _build_next_post(
     }
 
 
-def _subscriber_next_post(businesses: list, topic: str, lang: str, store: Store) -> dict:
+# A post that reacts to a news headline. The headline is somebody else's
+# story: the business comments on it, it is not in it. Told only "write about
+# this", a model wrote that the owner had visited an event named in a headline
+# about a different business with the same name.
+_HEADLINE_RULES = (
+    "Write ONE social media caption (max 220 characters) in which a small "
+    "business gives its own short, honest take on a piece of trade news, for "
+    "its own customers. The business is NOT part of the news story: never say "
+    "or imply it was mentioned, visited, featured, awarded or involved, and "
+    "never invent an event, a visit, a number, a quote or a customer's "
+    "experience. Say what the news means for people who buy from a business "
+    "like this one, then one casual call to action. Say nothing about how "
+    "the business itself works that you were not told: no safety, quality, "
+    "price or 'we always' claims. Add 3-5 relevant hashtags. Do NOT include "
+    "any URL (appended separately). ")
+
+# News nobody should sell on. Checked in code, before any AI call, because a
+# model asked for a caption writes one: given a fatal accident it produced a
+# cheerful invitation to "stop by". Refusing a harmless headline now and then
+# costs a click; the other mistake costs a business its name.
+_SENSITIVE_NEWS = re.compile(
+    r"\b(kill(s|ed|ing)?|die[sd]?|dead|deaths?|fatal\w*|injur\w*|wound\w*|"
+    r"explo\w*|blast|fires?|crash\w*|shoot\w*|shot|murder\w*|attack\w*|"
+    r"stabb\w*|rape\w*|abus\w*|suicide|flood\w*|earthquake|traged\w*|"
+    r"victims?|funeral|war|bomb\w*|terror\w*|kidnap\w*|drown\w*|"
+    r"outbreak|poison\w*)\b", re.I)
+
+SENSITIVE_NEWS_NOTE = (
+    "This headline is about people being hurt, so Titan will not write a "
+    "post that promotes your business on it. If you want to say something "
+    "about it, write those words yourself.")
+
+
+def sensitive_news(headline: str) -> bool:
+    return bool(_SENSITIVE_NEWS.search(headline or ""))
+
+
+def _subscriber_next_post(businesses: list, topic: str, lang: str, store: Store,
+                          headline: str = "") -> dict:
     """The next-post draft for a subscriber: about their own business, linked
     to their own site. With no business there's nothing to promote, and with
     no AI answer there's no caption; it says so rather than falling back to a
@@ -317,19 +358,46 @@ def _subscriber_next_post(businesses: list, topic: str, lang: str, store: Store)
     main = businesses[0]
     lang_name = "Urdu (اردو)" if lang == "ur" else "English"
     link = main.get("website") or ""
-    caption = llm.complete(
+    headline = (headline or "").strip()
+    if headline:
+        # The headline came from a feed, so it is fenced as data like any
+        # other text Titan did not write.
+        from ..core import untrusted
+        fenced = untrusted.fence(headline, source="a news feed")
+        caption = llm.complete(
+            task=model_router.CAPTION,
+            system=(_HEADLINE_RULES + f"Write in {lang_name}. Output ONLY the "
+                    "caption. " + fenced["instruction"]),
+            prompt=("The news headline:\n" + fenced["fenced"] + "\n\nThe business "
+                    "commenting on it: " + owner.describe(businesses) + "."),
+            max_tokens=170,
+        )
+        topic = ""        # the picture is of the business, not of the news
+    else:
+        caption = _subscriber_caption(businesses, topic, lang_name)
+    return _subscriber_draft(draft, main, link, caption, topic, store)
+
+
+def _subscriber_caption(businesses: list, topic: str, lang_name: str):
+    return llm.complete(
         task=model_router.CAPTION,
         system=(
             "Write ONE scroll-stopping social media caption (max 200 characters). Sound "
             "like a REAL PERSON sharing a genuine win or tip — not an ad and not corporate. "
             "Open with a hook, give one concrete benefit or mini-story, end with a casual "
             "call to action. Add 3-5 relevant hashtags. Do NOT include any URL (appended "
-            f"separately). Write in {lang_name}. Output ONLY the caption."
+            "separately). Use only what you are told about the business: do not invent "
+            "awards, numbers, events, reviews or customer stories. "
+            f"Write in {lang_name}. Output ONLY the caption."
         ),
         prompt=(topic + ". " if topic else "") + "Promote: " + owner.describe(businesses)
         + ". Write for people nearby who could become its customers.",
         max_tokens=160,
     )
+
+
+def _subscriber_draft(draft: dict, main: dict, link: str, caption, topic: str,
+                      store: Store) -> dict:
     if not caption:
         return {**draft, "target": main.get("business_name") or "your business",
                 "link": link, "unavailable": "no_ai", "caption": quota.no_answer_note("")}
@@ -419,18 +487,31 @@ def next_post(lang: str = Query(default="en")) -> dict:
 
 
 class RegenRequest(BaseModel):
-    topic: str = Field(default="")
-    lang: str = Field(default="en")
-    target: str = Field(default="auto")
+    # Bounded: the topic goes straight into an AI prompt, and an unbounded one
+    # is a way to spend somebody's AI calls on a novel.
+    topic: str = Field(default="", max_length=300)
+    # A news headline to comment on, from the News panel. Kept apart from
+    # `topic` because it is somebody else's text and gets stricter rules.
+    headline: str = Field(default="", max_length=300)
+    lang: str = Field(default="en", max_length=12)
+    target: str = Field(default="auto", max_length=24)
 
 
 @router.post("/next-post/regenerate", tags=["system"])
 def next_post_regenerate(req: RegenRequest) -> dict:
     """Throw away the current draft and make a fresh caption + image."""
+    if sensitive_news(req.headline):
+        # Before the hourly limit and before any AI call, and the draft they
+        # already have is left alone.
+        return {"id": "not-drafted", "unavailable": "sensitive_news",
+                "caption": SENSITIVE_NEWS_NOTE, "target": "", "link": "",
+                "image_prompt": "", "image_url": "", "channels": [],
+                "created_at": now().isoformat()}
     if owner.subscriber_businesses() is not None:
         from .growth import limit_subscriber
         limit_subscriber()
-    STORE.next_post = _build_next_post(req.topic, req.lang, req.target, STORE)
+    STORE.next_post = _build_next_post(req.topic, req.lang, req.target, STORE,
+                                       headline=req.headline)
     STORE.emit("content-studio", "activity", "Regenerated the next post (new caption + image).", "info")
     return STORE.next_post
 
@@ -456,6 +537,10 @@ def next_post_approve() -> dict:
         "success" if ready["ready"] else "warn",
     )
     STORE.next_post = _build_next_post("", "en", "auto", STORE)
+    # The approved post is in the queue now; write it down before anything
+    # else can lose it.
+    from .. import persistence
+    persistence.save(STORE)
     return {
         "scheduled_id": scheduled["id"],
         "channels": scheduled["channels"],

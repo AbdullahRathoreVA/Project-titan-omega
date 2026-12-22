@@ -62,7 +62,9 @@ def my_client(cid: str) -> dict:
 
 @router.delete("/clients/{cid}", tags=["cockpit"])
 def remove_my_client(cid: str) -> dict:
+    from ..engines import client_news
     email = _owned(cid)
+    client_news.forget(cid)
     clients.delete_client(cid)
     billing.detach_client(email, cid)
     persistence.save(STORE)
@@ -112,6 +114,38 @@ def watch_my_client_now(cid: str) -> dict:
         raise HTTPException(status_code=400, detail=r.get("error", "failed"))
     persistence.save(STORE)
     return r
+
+
+@router.get("/news", tags=["cockpit"])
+def my_news() -> dict:
+    """What the news watch found for the caller's businesses, and only theirs."""
+    from ..engines import client_news
+    return client_news.summary(only=_mine())
+
+
+@router.get("/clients/{cid}/news", tags=["cockpit"])
+def my_client_news(cid: str) -> dict:
+    """The headlines last found for one of their businesses."""
+    from ..engines import client_news
+    _owned(cid)
+    return client_news.for_client(cid)
+
+
+@router.post("/clients/{cid}/news", tags=["cockpit"])
+def check_my_client_news(cid: str) -> dict:
+    """Search the news for one of their businesses now.
+
+    On every plan: it is three free RSS requests. Limited per hour so a
+    stuck button can't hammer the feed.
+    """
+    from ..engines import client_news
+    email = _owned(cid)
+    limited = ratelimit.check("news", email)
+    if not limited["allowed"]:
+        raise HTTPException(status_code=429, detail=limited)
+    snap = client_news.check_client(cid)
+    persistence.save(STORE)
+    return snap
 
 
 class LogoIn(BaseModel):

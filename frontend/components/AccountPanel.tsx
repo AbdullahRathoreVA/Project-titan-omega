@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { KeyRound, X } from "lucide-react";
+import { Download, KeyRound, X } from "lucide-react";
 import { errorText } from "@/lib/api";
 import { getCustomerToken, isDemo, setCustomerToken } from "@/lib/session";
 
@@ -68,6 +68,36 @@ export function AccountPanel({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const demo = isDemo();
+  const [exporting, setExporting] = useState(false);
+  const [exportErr, setExportErr] = useState("");
+
+  const downloadData = async () => {
+    setExporting(true);
+    setExportErr("");
+    try {
+      const r = await fetch("/api/account/export", {
+        cache: "no-store",
+        headers: { "X-Account-Token": getCustomerToken() ?? "" },
+      });
+      if (!r.ok) {
+        setExportErr(errorText(await r.json().catch(() => null),
+          "Your data could not be prepared just now. Try again in a minute."));
+        return;
+      }
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "titan-omega-my-data.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setExportErr("Your data could not be prepared just now. Check your connection and try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -238,6 +268,27 @@ export function AccountPanel({ onClose }: { onClose: () => void }) {
               {busy ? "Changing…" : "Change password"}
             </button>
           </form>
+        )}
+
+        {!demo && (
+          <div className="border-t border-edge/70 pt-4">
+            <div className="mb-1 flex items-center gap-2 text-xs font-medium text-slate-200">
+              <Download className="h-3.5 w-3.5 text-hud-cyan" /> Your data
+            </div>
+            <p className="mb-2 text-[11px] text-slate-500">
+              One file with everything Titan holds for this account: your businesses, leads,
+              posts, finance and research. No passwords are in it.
+            </p>
+            <button
+              type="button"
+              onClick={downloadData}
+              disabled={exporting}
+              className="rounded-md border border-edge px-3 py-1.5 text-[11px] text-slate-200 transition hover:border-hud-cyan/50 hover:text-hud-cyan disabled:opacity-40"
+            >
+              {exporting ? "Preparing…" : "Download my data"}
+            </button>
+            {exportErr && <p role="alert" className="mt-2 text-[11px] text-hud-amber">{exportErr}</p>}
+          </div>
         )}
       </div>
     </div>
