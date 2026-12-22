@@ -3,6 +3,42 @@
 Notable changes, newest first. The full history is in `git log`; this starts
 where the product began taking payments.
 
+## 2026-12-22
+
+A full audit of the app, and what it found.
+
+**Fixed**
+
+- Two subscribers' leads could share an id, so the second replaced the first.
+- A cancellation for one Paddle subscription ended a different, paid one.
+- A PDF download crawled the site again each time, uncharged; it is now built
+  from the audit on file. A business named in a non-Latin script downloads.
+- Researching a lead now spends an audit, like every other crawl.
+- An AI call that returns nothing is no longer counted against the plan, and
+  a debate nobody answered is no longer filed as a decision.
+- Outreach drafted for a subscriber was signed with the founder's name.
+- The old guest demo showed lines from the founder's own activity feed.
+- Rate limits trusted an address header any caller could write; with
+  `TITAN_EDGE_SECRET` set, only the Worker's stamp is believed. The business
+  portal login is rate limited like the other two.
+- Redirects are checked hop by hop before a site is fetched.
+- Signing up now opens the cockpit; it used to return to the sign-in page.
+- An expired session returns to sign-in instead of an empty cockpit.
+- A plan limit, a rate limit or a validation error no longer crashes a screen.
+- Ids and a subscriber's queued posts survive a restart.
+
+**Changed**
+
+- The front door has a Sign in button at the top, and Sign out sits in the
+  cockpit header. The header's plan pill opens usage and a password change.
+- Content is written in any of the 12 languages the voice assistant speaks.
+- Site history is kept for as long as the plan says (30, 180 or 365 days, or
+  two years), not the last 40 checks.
+- Plans no longer list priority model routing, API access or custom branding:
+  nothing delivered them.
+- Fits a 320 px phone: two button rows wrap, and the page cannot slide
+  sideways.
+
 ## 2026-09-28
 
 **Every subscriber gets the whole cockpit.** Signing up now opens the same
