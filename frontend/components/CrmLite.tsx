@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ChevronRight, Copy, Download, Filter, Loader2, Plus, Search, Telescope, Trash2, Users } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronRight, Copy, Download, Filter, Loader2, Plus, Search, Telescope, Trash2, Upload, Users } from "lucide-react";
 import { api, takeRefusal } from "@/lib/api";
-import { downloadCsv, leadsCsv } from "@/lib/csv";
+import { IMPORT_MAX_BYTES, decodeSheet, downloadCsv, leadsCsv } from "@/lib/csv";
 import { isCustomer } from "@/lib/session";
-import type { LeadsState } from "@/lib/types";
+import type { LeadImportResult, LeadsState } from "@/lib/types";
 
 type DiscoverResult = {
   created: { id: string; name: string; website?: string }[];
@@ -73,6 +73,13 @@ export function CrmLite() {
   const [openLead, setOpenLead] = useState("");
   const [researching, setResearching] = useState("");
   const [leadErr, setLeadErr] = useState("");
+  // Import: the chosen file's text and what the server says it would add.
+  // Nothing is saved until the count has been read and confirmed.
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [imp, setImp] = useState<{ file: string; text: string; res: LeadImportResult } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importErr, setImportErr] = useState("");
+  const [importDone, setImportDone] = useState("");
 
   const refresh = useCallback(async () => {
     setState(await api.leads());
@@ -132,6 +139,53 @@ export function CrmLite() {
       setOpenLead(id);
     } finally {
       setResearching("");
+    }
+  };
+
+  const chooseFile = async (file: File | undefined) => {
+    if (!file || importing) return;
+    setImp(null);
+    setImportErr("");
+    setImportDone("");
+    // A UTF-16 file is twice the size of its text, so the server makes the
+    // exact check; this one keeps a huge file from being read at all.
+    if (file.size > IMPORT_MAX_BYTES * 2) {
+      setImportErr(
+        `That file is too big. The most Titan reads in one go is ${IMPORT_MAX_BYTES / 1000} KB, about 500 leads. Split it into smaller files.`,
+      );
+      return;
+    }
+    setImporting(true);
+    try {
+      const text = decodeSheet(await file.arrayBuffer());
+      const res = await api.importLeads(text, false);
+      if (!res.ok) setImportErr(res.reason);
+      else setImp({ file: file.name, text, res: res.data });
+    } catch {
+      setImportErr("That file could not be opened.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!imp || importing) return;
+    setImporting(true);
+    setImportErr("");
+    try {
+      const res = await api.importLeads(imp.text, true);
+      if (!res.ok) {
+        // The preview stays, so the same file can be confirmed again later.
+        setImportErr(res.reason);
+        return;
+      }
+      setImportDone(
+        `Added ${res.data.created} lead${res.data.created === 1 ? "" : "s"} from ${imp.file}.`,
+      );
+      setImp(null);
+      await refresh();
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -294,6 +348,27 @@ export function CrmLite() {
           </div>
           <div className="flex items-center gap-3">
             <span className="hud-label hidden sm:inline">new → contacted → replied → won</span>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.tsv,.txt,text/csv"
+              className="hidden"
+              aria-label="Spreadsheet file to import leads from"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                // Cleared so choosing the same file again still fires.
+                e.target.value = "";
+                void chooseFile(file);
+              }}
+            />
+            <button
+              onClick={() => fileRef.current?.click()}
+              disabled={importing}
+              title="Add leads from a spreadsheet file (CSV). You see what it adds before anything is saved."
+              className="flex items-center gap-1 rounded-md border border-edge px-2.5 py-1 text-[10px] text-slate-300 transition hover:border-hud-violet/50 hover:text-hud-violet disabled:opacity-50"
+            >
+              {importing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Import
+            </button>
             {!!state?.items.length && (
               <button
                 onClick={() => {
@@ -313,6 +388,56 @@ export function CrmLite() {
           </div>
         </header>
         <div className="space-y-3 p-3">
+          {importErr && <p role="alert" className="text-[11px] text-hud-rose">{importErr}</p>}
+          {importDone && <p role="status" className="text-[11px] text-hud-emerald">{importDone}</p>}
+          {/* What the file would add. Nothing has been saved at this point:
+              the count is read first, then the button adds exactly that. */}
+          {imp && (
+            <div role="status" className="space-y-2 rounded-lg border border-hud-violet/30 bg-hud-violet/5 px-3 py-2 text-[11px] text-slate-300">
+              <p className="break-words font-medium text-slate-100">
+                {imp.file}: {imp.res.total_rows} row{imp.res.total_rows === 1 ? "" : "s"},{" "}
+                {imp.res.new} new
+              </p>
+              <ul className="flex flex-wrap gap-x-4 gap-y-0.5 text-[10px] text-slate-400">
+                {imp.res.already_present > 0 && <li>{imp.res.already_present} already in your list (skipped)</li>}
+                {imp.res.repeated_in_file > 0 && <li>{imp.res.repeated_in_file} repeated in the file (skipped)</li>}
+                {imp.res.no_name > 0 && <li>{imp.res.no_name} without a name (skipped)</li>}
+                <li>Columns read: {imp.res.columns_read.join(", ")}</li>
+                {imp.res.columns_ignored.length > 0 && (
+                  <li className="break-words">Not used: {imp.res.columns_ignored.join(", ")}</li>
+                )}
+              </ul>
+              {imp.res.sample.length > 0 && (
+                <ul className="space-y-0.5 border-t border-edge/50 pt-1.5 text-[10px] text-slate-400">
+                  {imp.res.sample.map((r, i) => (
+                    <li key={i} className="truncate">
+                      <span className="text-slate-200">{r.name}</span>
+                      {r.contact ? ` · ${r.contact}` : ""} · {r.status}
+                    </li>
+                  ))}
+                  {imp.res.new > imp.res.sample.length && (
+                    <li>and {imp.res.new - imp.res.sample.length} more</li>
+                  )}
+                </ul>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {imp.res.new > 0 ? (
+                  <button
+                    onClick={() => void confirmImport()}
+                    disabled={importing}
+                    className="rounded-lg border border-hud-violet/40 bg-hud-violet/10 px-3 py-1.5 text-xs text-hud-violet hover:bg-hud-violet/20 disabled:opacity-50"
+                  >
+                    {importing ? "Adding…" : `Add ${imp.res.new} lead${imp.res.new === 1 ? "" : "s"}`}
+                  </button>
+                ) : (
+                  <span className="text-slate-400">Nothing new in this file, so there is nothing to add.</span>
+                )}
+                <button onClick={() => setImp(null)} className="px-2 py-1.5 text-[11px] text-slate-500 hover:text-slate-300">
+                  {imp.res.new > 0 ? "Cancel" : "Close"}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <input
               value={name}

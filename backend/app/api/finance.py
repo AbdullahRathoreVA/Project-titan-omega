@@ -190,6 +190,66 @@ def create_lead(req: LeadCreate) -> dict:
     return lead
 
 
+class LeadImport(BaseModel):
+    # The file's text. Its size is checked in the handler, where the refusal
+    # can say what the limit is.
+    csv: str = Field(...)
+    # False shows what would be added; True adds it.
+    commit: bool = Field(default=False)
+
+
+@router.post("/leads/import", tags=["crm"])
+def import_leads(req: LeadImport, request: Request) -> dict:
+    """Add leads from a spreadsheet file, after showing what it would add.
+
+    Called twice with the same text: first for the preview (nothing is
+    saved), then with `commit` once the person has read the count. Rows
+    already in the caller's own pipeline are skipped, and every row added is
+    tagged with its owner like any other lead.
+    """
+    from ..core import crm, lead_import, ratelimit
+
+    owner = _owner()
+    try:
+        found = lead_import.read(req.csv, crm.visible_to(_leads(), owner))
+    except lead_import.Refused as why:
+        raise HTTPException(status_code=413 if "too big" in str(why) else 400,
+                            detail=str(why))
+    rows = found.pop("rows")
+    result = {**found, "committed": False, "created": 0,
+              # Enough to recognise the file by, not the whole of it.
+              "sample": [{k: r[k] for k in ("name", "contact", "source", "status")}
+                         for r in rows[:5]]}
+    if not req.commit or not rows:
+        return result
+
+    # After the file has been read, so a file that adds nothing doesn't use
+    # up one of the hour's imports.
+    limited = ratelimit.check("import", owner or ratelimit.identity_for(request))
+    if not limited["allowed"]:
+        raise HTTPException(status_code=429, detail=limited)
+
+    stamp = now().isoformat()
+    for row in rows:
+        lead = crm.new_lead(
+            lead_id=crm.fresh_id(_leads()), account=owner,
+            name=row["name"], source=row["source"], contact=row["contact"],
+            note=row["note"], created_at=row["created_at"], updated_at=stamp)
+        lead["status"] = row["status"]
+        lead["stage_reached"] = lead_import.stage_reached(row["status"])
+        # The sheet's own date stays as the lead's date; this is the day it
+        # arrived here, which is what "added this week" counts.
+        lead["imported_at"] = stamp
+        if row["message"]:
+            lead["draft"] = {"message": row["message"]}
+        _leads()[lead["id"]] = lead
+    STORE.emit("revenue-head", "discovery",
+               f"Imported {len(rows)} lead{'' if len(rows) == 1 else 's'} from a file.",
+               "info")
+    persistence.save(STORE)
+    return {**result, "committed": True, "created": len(rows)}
+
+
 class LeadStatus(BaseModel):
     status: str = Field(...)
 

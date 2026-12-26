@@ -16,6 +16,7 @@ import type {
   FinanceState,
   Lead,
   LeadDraft,
+  LeadImportResult,
   LeadResearch,
   LeadsState,
   GrowthIntel,
@@ -562,6 +563,37 @@ export const api = {
       `/leads/${id}/research`, {}),
   createLead: (name: string, source: string, contact: string, note: string) =>
     post<Lead>("/leads", { name, source, contact, note }),
+  /** Read a spreadsheet file's text. Without `commit` nothing is saved: the
+   *  answer says what the file would add. A refused file comes back with the
+   *  server's own reason (too big, no Name column), which `post` would drop. */
+  async importLeads(
+    csv: string,
+    commit: boolean,
+  ): Promise<{ ok: true; data: LeadImportResult } | { ok: false; reason: string }> {
+    try {
+      const res = await fetch(`${apiBase()}/leads/import`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ csv, commit }),
+      });
+      noticeDemoRefusal(res);
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          ok: false,
+          reason: errorText(
+            body,
+            res.status === 429
+              ? "Imports are limited per hour. Try again in a little while."
+              : "That file was not read. Try again in a minute.",
+          ),
+        };
+      }
+      return { ok: true, data: body as LeadImportResult };
+    } catch {
+      return { ok: false, reason: "That file was not read. Check your connection and try again." };
+    }
+  },
   setLeadStatus: (id: string, status: string) => post<Lead>(`/leads/${id}/status`, { status }),
   deleteLead: (id: string) => del<{ deleted: string }>(`/leads/${id}`),
 

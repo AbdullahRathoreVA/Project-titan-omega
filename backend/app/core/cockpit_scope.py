@@ -41,6 +41,7 @@ ALLOWED: Tuple[Tuple[str, str], ...] = (
     ("DELETE", r"/api/leads/[^/]+"),
     ("POST", r"/api/leads/discover"),
     ("POST", r"/api/leads/[^/]+/research"),
+    ("POST", r"/api/leads/import"),
     # Clients and SEO. api/mine.py only serves the subscriber's own businesses
     # and answers anything else with the same 404 as a missing one.
     ("GET", r"/api/mine/clients"),

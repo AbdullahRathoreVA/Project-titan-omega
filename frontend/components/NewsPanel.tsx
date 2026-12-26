@@ -13,6 +13,8 @@ import { isCustomer, isDemo } from "@/lib/session";
 type Item = {
   kind: string; title: string; url: string; source: string;
   published: string; angle: string;
+  /** About people being hurt: shown, never offered as a post. */
+  sensitive?: boolean;
 };
 
 type Snapshot = {
@@ -185,7 +187,15 @@ export default function NewsPanel({ clientId, business }: { clientId: string; bu
                     business with the same name, and a post built on it would
                     state something untrue. Trade and city news are safe to
                     comment on. */}
-                {customer && !isDemo() && it.kind !== "brand" && (
+                {customer && !isDemo() && it.kind !== "brand" && it.sensitive && (
+                  <span
+                    title="This headline is about people being hurt, so Titan will not write a post that promotes your business on it."
+                    className="shrink-0 rounded-md border border-white/5 px-2.5 py-1 text-[10px] text-slate-500"
+                  >
+                    No post on this
+                  </span>
+                )}
+                {customer && !isDemo() && it.kind !== "brand" && !it.sensitive && (
                   <button
                     onClick={() => void draft(it)}
                     disabled={!!drafting}

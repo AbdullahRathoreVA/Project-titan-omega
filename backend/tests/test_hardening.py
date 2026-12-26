@@ -1100,7 +1100,7 @@ def test_the_news_panel_is_on_the_clients_screen_and_posts_nothing():
     # A draft, on the card that waits for approval. Never a post.
     assert "api.draftPostFromHeadline(item.title)" in panel
     # A name match may be about a namesake, so no post is drafted from one.
-    assert 'customer && !isDemo() && it.kind !== "brand" && (' in panel
+    assert 'customer && !isDemo() && it.kind !== "brand" && !it.sensitive && (' in panel
     assert "waiting for you to approve it" in panel
     screen = _read(_FRONTEND / "components" / "ClientCommand.tsx")
     assert "<NewsPanel clientId={c.id} business={c.business_name} />" in screen
@@ -1268,3 +1268,534 @@ def test_a_lead_list_downloads_as_a_spreadsheet_that_cannot_run_formulas():
     assert 's.replace(/"/g, \'""\')' in csv
     crm = _read(_FRONTEND / "components" / "CrmLite.tsx")
     assert "leadsCsv(state.items)" in crm
+
+
+# -- leads from a spreadsheet file --------------------------------------------
+
+# What the CRM's own download writes: a BOM, CRLF rows, a cell that starts
+# like a formula made text with an apostrophe, and a drafted message with a
+# comma and a line break inside quotes.
+_DOWNLOADED = (
+    "\ufeffName,Status,Source,Contact,Note,Added,Updated,First message\r\n"
+    "'=SUM(A1),won,website,'+92 300 1234567,Asked for a quote,"
+    "2026-11-02T09:00:00+00:00,2026-11-05T09:00:00+00:00,"
+    '"Hello,\nI looked at your site."\r\n'
+    "Plain Bakery,contacted,manual,owner@plain.example,,"
+    "2026-11-03T09:00:00+00:00,2026-11-03T09:00:00+00:00,\r\n")
+
+
+def _import(client, who, text, commit=False):
+    return client.post("/api/me/leads/import", headers=who,
+                       json={"csv": text, "commit": commit})
+
+
+def _my_leads(client, who):
+    return client.get("/api/me/leads", headers=who).json()["items"]
+
+
+def test_a_lead_file_is_previewed_before_anything_is_saved(two_customers):
+    """The count is shown first. Nothing is saved until it is confirmed, and
+    what is saved belongs to whoever sent the file."""
+    client, alice, bob = two_customers
+    assert client.post("/api/me/leads/import",
+                       json={"csv": _DOWNLOADED, "commit": True}).status_code == 401
+
+    seen = _import(client, alice, _DOWNLOADED)
+    assert seen.status_code == 200
+    body = seen.json()
+    assert (body["total_rows"], body["new"], body["committed"], body["created"]) == (2, 2, False, 0)
+    assert [r["name"] for r in body["sample"]] == ["=SUM(A1)", "Plain Bakery"]
+    assert _my_leads(client, alice) == []
+
+    done = _import(client, alice, _DOWNLOADED, commit=True).json()
+    assert (done["committed"], done["created"]) == (True, 2)
+    mine = {l["name"]: l for l in _my_leads(client, alice)}
+    assert set(mine) == {"=SUM(A1)", "Plain Bakery"}
+    # Somebody else's pipeline is untouched, and the founder's too.
+    assert _my_leads(client, bob) == []
+    table = st.founder_store().leads
+    assert {l["account"] for l in table.values()
+            if l["name"] in mine} == {"alice@example.com"}
+
+    # The same file again adds nothing.
+    again = _import(client, alice, _DOWNLOADED, commit=True).json()
+    assert (again["new"], again["already_present"], again["created"]) == (0, 2, 0)
+    assert len(_my_leads(client, alice)) == 2
+
+
+def test_the_import_reads_back_what_the_download_writes(two_customers):
+    """A cell the download made safe with an apostrophe comes back as the
+    original text, with the lead's status, date and drafted message."""
+    from app.core import lead_import
+    client, alice, _ = two_customers
+    # The header the test file uses is the one the download writes.
+    assert ('const head = ["Name", "Status", "Source", "Contact", "Note", '
+            '"Added", "Updated", "First message"];') in _read(_FRONTEND / "lib" / "csv.ts")
+
+    _import(client, alice, _DOWNLOADED, commit=True)
+    mine = {l["name"]: l for l in _my_leads(client, alice)}
+    lead = mine["=SUM(A1)"]
+    assert lead["contact"] == "+92 300 1234567"
+    assert (lead["status"], lead["stage_reached"], lead["source"]) == ("won", 3, "website")
+    assert lead["created_at"] == "2026-11-02T09:00:00+00:00"
+    assert lead["draft"]["message"] == "Hello,\nI looked at your site."
+    assert mine["Plain Bakery"]["status"] == "contacted"
+    assert "draft" not in mine["Plain Bakery"]
+
+    # The same download a second time finds every lead already there.
+    again = _import(client, alice, _DOWNLOADED, commit=True).json()
+    assert (again["new"], again["created"]) == (0, 0)
+    assert again["already_present"] == len(mine)
+    assert len(_my_leads(client, alice)) == len(mine)
+
+    # Only the apostrophe the download added is taken off.
+    assert lead_import.restore("'=1+1") == "=1+1"
+    assert lead_import.restore("'-5") == "-5"
+    assert lead_import.restore("'Hara") == "'Hara"
+    assert lead_import.restore("'") == "'"
+    # A date a spreadsheet rewrote, or one in the future, becomes today.
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 23, tzinfo=timezone.utc)
+    assert lead_import._added("02/11/2026", now) == now.isoformat()
+    assert lead_import._added("2030-01-01T00:00:00+00:00", now) == now.isoformat()
+
+
+def test_an_ordinary_contact_sheet_imports(two_customers):
+    """A sheet somebody already keeps: its own column names, semicolons
+    (what Excel writes where the comma is the decimal mark), blank rows."""
+    client, alice, _ = two_customers
+    sheet = ("Full Name;E-mail;Phone;Notes;Favourite colour\n"
+             "Sara Khan;sara@example.org;0300 1111111;Met at the fair;green\n"
+             "\n"
+             ";nobody@example.org;;no name here;\n"
+             "sara  khan;SARA@example.org;0300 1111111;typed twice;\n"
+             "Müller GmbH;;;;blue\n")
+    body = _import(client, alice, sheet).json()
+    assert (body["total_rows"], body["new"], body["repeated_in_file"],
+            body["no_name"]) == (4, 2, 1, 1)
+    assert body["columns_read"] == ["Full Name", "E-mail", "Phone", "Notes"]
+    assert body["columns_ignored"] == ["Favourite colour"]
+
+    _import(client, alice, sheet, commit=True)
+    mine = {l["name"]: l for l in _my_leads(client, alice)}
+    assert mine["Sara Khan"]["contact"] == "sara@example.org / 0300 1111111"
+    assert mine["Sara Khan"]["note"] == "Met at the fair"
+    assert (mine["Sara Khan"]["source"], mine["Sara Khan"]["status"]) == ("import", "new")
+    assert mine["Müller GmbH"]["contact"] == ""
+
+    # First and last name in two columns, tab-separated.
+    two = _import(client, alice, "First name\tLast name\tEmail\nAli\tRaza\tali@example.org\n",
+                  commit=True).json()
+    assert two["created"] == 1
+    assert "Ali Raza" in {l["name"] for l in _my_leads(client, alice)}
+
+
+def test_a_file_that_is_too_big_or_has_no_name_column_is_refused_whole(two_customers):
+    from app.core import lead_import
+    client, alice, _ = two_customers
+
+    big = "Name,Note\n" + "".join(f"Lead {i},{'x' * 300}\n" for i in range(700))
+    assert len(big) > lead_import.MAX_BYTES
+    r = _import(client, alice, big, commit=True)
+    assert r.status_code == 413 and "too big" in r.json()["detail"]
+
+    many = "Name\n" + "".join(f"Lead {i}\n" for i in range(lead_import.MAX_ROWS + 1))
+    r = _import(client, alice, many, commit=True)
+    assert r.status_code == 400 and "501 rows" in r.json()["detail"]
+
+    r = _import(client, alice, "Colour,Size\nred,large\n", commit=True)
+    assert r.status_code == 400
+    assert "Name" in r.json()["detail"] and "Colour, Size" in r.json()["detail"]
+
+    for bad in ("   \n", "Name\x00,x\nA,b\n"):
+        assert _import(client, alice, bad, commit=True).status_code == 400
+    assert _my_leads(client, alice) == []
+
+
+def test_an_import_is_limited_per_hour_only_when_it_adds_something(two_customers, monkeypatch):
+    from app.core import ratelimit
+    client, alice, _ = two_customers
+    monkeypatch.setitem(ratelimit.LIMITS, "import", (1, 3600))
+    monkeypatch.setattr(ratelimit, "ENABLED", True)
+
+    assert _import(client, alice, "Name\nFirst Co\n", commit=True).json()["created"] == 1
+    # A file with nothing new is answered without using up an import.
+    assert _import(client, alice, "Name\nFirst Co\n", commit=True).json()["created"] == 0
+    # A preview is not an import either.
+    assert _import(client, alice, "Name\nSecond Co\n").json()["new"] == 1
+
+    refused = _import(client, alice, "Name\nSecond Co\n", commit=True)
+    assert refused.status_code == 429
+    assert "Try again" in refused.json()["detail"]["reason"]
+    assert [l["name"] for l in _my_leads(client, alice)] == ["First Co"]
+
+
+def test_one_subscribers_file_is_checked_against_their_own_leads_only(two_customers):
+    """Skipping a row because somebody else has that lead would tell one
+    subscriber what is in another's pipeline, and lose them the lead."""
+    client, alice, bob = two_customers
+    client.post("/api/me/leads", headers=bob,
+                json={"name": "Acme Traders", "contact": "hello@acme.example"})
+    sheet = "Name,Email\nAcme Traders,hello@acme.example\n"
+    body = _import(client, alice, sheet, commit=True).json()
+    assert (body["new"], body["already_present"], body["created"]) == (1, 0, 1)
+    assert [l["name"] for l in _my_leads(client, alice)] == ["Acme Traders"]
+    assert len(_my_leads(client, bob)) == 1
+
+
+def test_the_crm_shows_what_a_file_adds_before_saving_it():
+    crm = _read(_FRONTEND / "components" / "CrmLite.tsx")
+    # The file is read for a preview first; only the button in the preview saves.
+    assert "await api.importLeads(text, false)" in crm
+    assert "await api.importLeads(imp.text, true)" in crm
+    assert crm.index("api.importLeads(text, false)") < crm.index("api.importLeads(imp.text, true)")
+    assert "{imp.res.new} new" in crm and "already in your list (skipped)" in crm
+    # A huge file is refused before it is read into memory.
+    assert "if (file.size > IMPORT_MAX_BYTES * 2) {" in crm
+    sheet = _read(_FRONTEND / "lib" / "csv.ts")
+    assert "export const IMPORT_MAX_BYTES = 200_000;" in sheet
+    from app.core import lead_import
+    assert lead_import.MAX_BYTES == 200_000
+    # A refused file's reason reaches the screen.
+    client_ts = _read(_FRONTEND / "lib" / "api.ts")
+    assert "`${apiBase()}/leads/import`" in client_ts
+
+
+# -- the tragedy check, in every language Titan writes in ---------------------
+
+# Headlines about people being hurt, by language. Each has to trip that
+# language's own list, not only the English one.
+_HURT = {
+    "en": ["Gas cylinder explosion at bakery kills worker and injures eight",
+           "Two dead after flooding closes the high street",
+           "Bakery owner shot in robbery",
+           "Three workers die after scaffolding collapse at mill",
+           "Town marks a year since the war began"],
+    "es": ["Dos muertos y cinco heridos tras un incendio en una panadería",
+           "Fallece el dueño de una ferretería en un accidente de tráfico",
+           "Un tiroteo en el mercado deja tres víctimas",
+           "Las inundaciones dejan sin casa a cientos de familias"],
+    "pt": ["Incêndio em padaria deixa dois mortos e quatro feridos",
+           "Comerciante morreu após tiroteio no centro da cidade",
+           "Enchente causa a morte de três pessoas no bairro",
+           "Vítimas do acidente na feira são identificadas"],
+    "fr": ["Un boulanger tué lors d'un braquage à Lyon",
+           "Incendie dans une usine textile : trois morts et dix blessés",
+           "Attentat sur le marché de Noël, plusieurs victimes",
+           "Décès d'un ouvrier après un accident mortel sur un chantier"],
+    "de": ["Zwei Tote und fünf Verletzte nach Brand in Bäckerei",
+           "Mitarbeiter stirbt bei Unfall im Lager",
+           "Großbrand zerstört Möbelhaus, ein Feuerwehrmann getötet",
+           "Messerangriff auf dem Wochenmarkt: Opfer schwer verletzt"],
+    "tr": ["Fırında patlama: 2 kişi öldü, 5 kişi yaralandı",
+           "Tekstil atölyesinde yangın: bir işçi hayatını kaybetti",
+           "Depremde ölenlerin sayısı arttı",
+           "ÇARŞIDA SİLAHLI SALDIRI: 3 YARALI"],
+    "ru": ["При пожаре в пекарне погибли два человека",
+           "Взрыв газа в кафе: трое раненых",
+           "В ДТП на трассе погиб владелец магазина",
+           "Жертвами наводнения стали пять человек"],
+    "hi": ["बेकरी में सिलेंडर विस्फोट, दो की मौत और आठ घायल",
+           "बाजार में आग लगने से दुकानदार की मृत्यु",
+           "सड़क हादसे में व्यापारी समेत तीन लोग मारे गए",
+           "कपड़ा कारखाने में गोलीबारी, मालिक की हत्या"],
+    "ur": ["بیکری میں سلنڈر دھماکہ، دو افراد جاں بحق اور آٹھ زخمی",
+           "مارکیٹ میں آتشزدگی سے دکاندار ہلاک",
+           "ٹریفک حادثے میں تاجر سمیت تین افراد جاں بحق",
+           "فیکٹری میں فائرنگ، مالک قتل"],
+    "ar": ["مقتل شخصين وإصابة ثمانية في انفجار أسطوانة غاز بمخبز",
+           "وفاة صاحب متجر في حادث سير",
+           "حريق في سوق شعبي يخلف ثلاثة قتلى وعشرات الجرحى",
+           "هجوم مسلح على متجر مجوهرات وسقوط ضحايا",
+           "السيول تغرق المحلات التجارية وتخلف ضحايا"],
+    "zh": ["面包店煤气爆炸致2人死亡8人受伤",
+           "商场火灾造成三人遇难",
+           "店主在抢劫中遇害",
+           "工厂發生槍擊事件 兩人喪生"],
+    "ja": ["パン屋でガス爆発、2人死亡8人負傷",
+           "商店街で火災 店主が死亡",
+           "工場で男性が刺され重傷",
+           "駅前でテロ事件、犠牲者多数"],
+}
+
+# Ordinary trade news that must not be caught. Most were picked because a
+# word in them looks like one on a list: a heat pump is a "bomba", liquidity
+# starts like "floods", a rush of orders is written with "kill".
+_FINE = {
+    "en": ["Warehouse prices warm up as flour firms expand",
+           "Bakeries fired up about sourdough revival",
+           "Award for best croissant goes to a newcomer",
+           "Bakery chain explores new markets in the Gulf",
+           "Die casting firms see orders rise in Sialkot",
+           "Rapeseed oil prices fall for a third month",
+           "Fashion label books a photo shoot in Lahore",
+           "Tote bags are this summer's best seller",
+           "How to build a brand people remember",
+           "Bombay Bakery opens a second shop in Karachi"],
+    "es": ["Las ventas de bombas de calor suben un 20 % este año",
+           "La panadería del barrio gana el premio al mejor pan",
+           "Recetas a fuego lento vuelven a los restaurantes",
+           "El comercio local espera una buena campaña de Navidad"],
+    "pt": ["Padarias apostam em pão de fermentação natural",
+           "Preço da bomba de gasolina volta a subir",
+           "Feira de artesanato atrai milhares de visitantes",
+           "Lojas preparam promoções para o Natal"],
+    "fr": ["Feu vert pour l'ouverture des commerces le dimanche",
+           "Les boulangers préparent la morte-saison",
+           "Le résultat d'exploitation du groupe progresse de 8 %",
+           "Amazon s'attaque au marché de la boulangerie en ligne",
+           "La fleur de sel de Guérande séduit les chefs"],
+    "de": ["Die Bäckerei eröffnet eine neue Filiale in Berlin",
+           "Das war die Messe 2026: mehr Besucher als erwartet",
+           "Die Preise für Mehl steigen weiter",
+           "Der Einzelhandel kriegt neuen Schwung",
+           "Brand Manager gesucht: Handel stellt wieder ein",
+           "Unfallversicherung: neue Tarife für Handwerker",
+           "Feuerwerk der Angebote zum Jahresende"],
+    "tr": ["Fırıncılar ekmek fiyatlarında indirim istedi",
+           "Yılın esnafı ödülünü kazandı",
+           "Kaçırılmayacak fırsatlar: yılbaşı indirimleri başladı",
+           "Kurban Bayramı öncesi çarşıda yoğunluk"],
+    "ru": ["Умеренный рост цен на хлеб ожидается в январе",
+           "Взрывной рост продаж выпечки в регионах",
+           "Пекарня открыла новый филиал в центре города",
+           "Сбор пожертвований на ярмарке превысил ожидания"],
+    "hi": ["अमृत बेकरी ने दिल्ली में नया आउटलेट खोला",
+           "त्योहार से पहले बाजारों में रौनक, बिक्री बढ़ी",
+           "दिवाली पर धमाकेदार ऑफर, ग्राहकों की भीड़",
+           "कंपनी नए ग्राहकों की तलाश में आगे बढ़ी"],
+    "ur": ["بازاروں میں خریداروں کا ہجوم، عید کی خریداری عروج پر",
+           "بیکری نے نئی شاخ کھول لی، گاہکوں کی تلاش جاری",
+           "موتی بازار میں زیورات کی فروخت میں اضافہ",
+           "تاجر آگے بڑھنے کے لیے پرعزم، دھماکے دار سیل کا اعلان"],
+    "ar": ["السيولة في السوق ترتفع مع بداية الموسم",
+           "محادثات تجارية جديدة بين البلدين",
+           "حملة تسويقية لمخابز المدينة في رمضان",
+           "ارتفاع مبيعات مصابيح LED بنسبة 20 بالمئة",
+           "سعر الدينار يستقر أمام الدولار",
+           "أصابع البطاطس الأكثر مبيعا هذا الشهر"],
+    "zh": ["双十一秒杀活动带动面包店销量",
+           "新品销量呈爆炸性增长",
+           "烘焙行业迎来开店潮",
+           "老字号面包店获评年度品牌"],
+    "ja": ["新作パンに注文が殺到、開店前から行列",
+           "爆発的な人気でクロワッサンが完売",
+           "テロワールを生かしたワインとパンのフェア",
+           "商店街の売り上げが前年比で増加"],
+}
+
+
+def test_the_tragedy_check_covers_every_language_titan_writes_in():
+    """A new content language without a word list would draft posts on
+    tragedies in that language."""
+    from app.core import sensitive_news
+    from app.engines import repurpose
+    assert set(sensitive_news.languages()) == set(repurpose.LANGUAGES)
+    assert set(_HURT) == set(_FINE) == set(repurpose.LANGUAGES)
+
+
+@pytest.mark.parametrize("lang", sorted(_HURT))
+def test_a_headline_about_people_being_hurt_is_caught_in(lang):
+    from app.api import actions
+    from app.core import sensitive_news
+    for headline in _HURT[lang]:
+        # By that language's own words, and by the function the route calls.
+        assert lang in sensitive_news.hits(headline), headline
+        assert actions.sensitive_news(headline), headline
+
+
+@pytest.mark.parametrize("lang", sorted(_FINE))
+def test_ordinary_trade_news_is_not_caught_in(lang):
+    from app.core import sensitive_news
+    for headline in _FINE[lang]:
+        assert sensitive_news.hits(headline) == set(), headline
+
+
+def test_a_word_is_the_same_word_however_it_is_typed():
+    """Capitals, Arabic vowel marks, the two ways of typing an Arabic or Urdu
+    letter and a Turkish headline in capitals all reach the same list."""
+    from app.core import sensitive_news
+    for lang, headline in (
+            ("ar", "مَقْتَل شخصين في اِنفِجار بمخبز"),      # with vowel marks
+            ("ar", "اصابة عامل في حريق"),                    # alif typed plain
+            ("ur", "مارکیٹ میں آتشزدگی سے دکاندار زخمي"),     # Arabic yeh
+            ("tr", "FIRINDA YANGIN: BİR İŞÇİ ÖLDÜ"),
+            ("de", "ZWEI TOTE NACH GROSSBRAND IN BÄCKEREI"),
+            ("ru", "ПОЖАР В ПЕКАРНЕ: ПОГИБЛИ ДВА ЧЕЛОВЕКА"),
+            ("ja", "ﾃﾛ事件で3人死亡")):                         # half-width kana
+        assert lang in sensitive_news.hits(headline), headline
+
+
+def test_german_and_english_share_words_that_mean_different_things():
+    """"die" and "war" are German for "the" and "was"; "tote" and "brand"
+    are an English bag and label and a German corpse and fire."""
+    from app.core import sensitive_news
+    assert sensitive_news.hits("Workers die in mill collapse") == {"en"}
+    assert sensitive_news.hits("Die Preise steigen weiter") == set()
+    assert sensitive_news.hits("Shops reopen a year after the war") == {"en"}
+    assert sensitive_news.hits("Das war ein gutes Jahr für den Handel") == set()
+    assert "de" in sensitive_news.hits("Brand in der Bäckerei: zwei Tote")
+    assert sensitive_news.hits("The tote bag brand everyone wants") == set()
+
+
+def test_no_post_is_drafted_on_a_tragedy_in_another_language(two_customers, monkeypatch):
+    """The route refuses before any AI call, whatever the language."""
+    from app.api import actions
+    client, alice, _ = two_customers
+    _business("alice@example.com", "Sunrise Bakery")
+    calls = []
+    monkeypatch.setattr(actions.llm, "complete",
+                        lambda **kw: calls.append(kw) or "A caption. #bakery")
+    for lang in ("ur", "ar", "hi", "de", "ja"):
+        r = client.post("/api/me/next-post/regenerate", headers=alice,
+                        json={"headline": _HURT[lang][0]})
+        assert r.status_code == 200
+        assert r.json()["unavailable"] == "sensitive_news", lang
+    assert calls == []
+    # Ordinary news in the same languages is drafted.
+    r = client.post("/api/me/next-post/regenerate", headers=alice,
+                    json={"headline": _FINE["ur"][0]})
+    assert r.json().get("unavailable") != "sensitive_news"
+    assert len(calls) == 1
+
+
+def test_the_news_watch_marks_a_tragedy_and_the_panel_offers_no_post(monkeypatch):
+    from app.core import clients
+    from app.engines import client_news, news
+    monkeypatch.setattr(clients, "get", lambda cid: {
+        "business_name": "Lahore Bakery", "industry": "bakery", "city": "Lahore"})
+    monkeypatch.setattr(news, "fetch_headlines", lambda q, limit=4: [
+        {"title": "مارکیٹ میں آتشزدگی سے دکاندار ہلاک", "link": "https://example.org/a"},
+        {"title": "بیکری نے نئی شاخ کھول لی", "link": "https://example.org/b"}])
+    try:
+        snap = client_news.check_client("c-sens")
+    finally:
+        client_news.forget("c-sens")
+    marks = {i["title"]: i["sensitive"] for i in snap["items"]}
+    assert marks == {"مارکیٹ میں آتشزدگی سے دکاندار ہلاک": True,
+                     "بیکری نے نئی شاخ کھول لی": False}
+    panel = _read(_FRONTEND / "components" / "NewsPanel.tsx")
+    assert 'it.kind !== "brand" && it.sensitive && (' in panel
+    assert "No post on this" in panel
+
+
+# --- "This week" on the Dashboard: counts of stored rows, nothing else ------
+
+def test_this_week_counts_what_was_saved_in_the_last_seven_days(two_customers):
+    """Four counts, each read from the subscriber's own rows. A row from
+    before the window, or with no date that reads as one, isn't counted."""
+    from datetime import datetime, timedelta, timezone
+    from app.core import workspaces
+    from app.engines import publisher
+    client, alice, bob = two_customers
+    assert client.get("/api/account/this-week").status_code == 401
+
+    empty = client.get("/api/account/this-week", headers=alice).json()
+    assert empty["days"] == 7
+    assert [empty[k] for k in ("leads", "posts", "orders", "expenses")] == [0, 0, 0, 0]
+
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=8)).isoformat()
+    new = (now - timedelta(days=6, hours=23)).isoformat()
+    client.post("/api/me/leads", headers=alice,
+                json={"name": "Lead Co", "contact": "lead@example.org"})
+    ws = workspaces.for_account("alice@example.com")
+    ws.revenue_entries += [{"id": "r1", "amount": 9.0, "created_at": new},
+                           {"id": "r2", "amount": 9.0, "created_at": old},
+                           {"id": "r3", "amount": 9.0, "created_at": "last Tuesday"},
+                           {"id": "r4", "amount": 9.0}]
+    ws.expenses += [{"id": "e1", "amount": 5.0, "created_at": new},
+                    {"id": "e2", "amount": 5.0, "created_at": new},
+                    {"id": "e3", "amount": 5.0, "created_at": old}]
+    publisher.schedule("A caption.", ["linkedin"], store=ws)
+    stale = publisher.schedule("An older caption.", ["linkedin"], store=ws)
+    stale["created_at"] = now - timedelta(days=30)
+
+    week = client.get("/api/account/this-week", headers=alice).json()
+    assert (week["leads"], week["posts"], week["orders"], week["expenses"]) == (1, 1, 1, 2)
+    # Nothing but the counts and the window they cover.
+    assert set(week) == {"days", "since", "leads", "posts", "orders", "expenses"}
+    # Somebody else's week is their own.
+    other = client.get("/api/account/this-week", headers=bob).json()
+    assert [other[k] for k in ("leads", "posts", "orders", "expenses")] == [0, 0, 0, 0]
+
+
+def test_a_lead_from_a_file_counts_in_the_week_it_was_imported(two_customers):
+    """The sheet's own date stays on the lead, so without the import day an
+    import of old contacts would read as "nothing yet"."""
+    client, alice, _ = two_customers
+    sheet = "Name,Contact,Added\nOld Friend Ltd,old@example.org,2024-03-01T09:00:00+00:00\n"
+    assert _import(client, alice, sheet, commit=True).json()["created"] == 1
+    lead = _my_leads(client, alice)[0]
+    assert lead["created_at"].startswith("2024-03-01")
+    assert client.get("/api/account/this-week", headers=alice).json()["leads"] == 1
+
+
+def test_the_demo_gets_no_week_of_its_own(two_customers):
+    """The demo workspace is everybody's; its rows are nobody's week."""
+    client, _, _ = two_customers
+    token = client.post("/api/demo/cockpit").json()["token"]
+    week = client.get("/api/account/this-week", headers={"X-Account-Token": token}).json()
+    assert [week[k] for k in ("leads", "posts", "orders", "expenses")] == [None] * 4
+
+
+def test_the_dashboard_says_nothing_yet_instead_of_a_zero():
+    card = _read(_FRONTEND / "components" / "ThisWeek.tsx")
+    assert 'fetch("/api/account/this-week"' in card
+    assert "count > 0 ? (" in card and "nothing yet" in card
+    # A count the server could not give is left out, not drawn as 0.
+    assert 'typeof week?.[r.key] === "number"' in card
+    for word in ("score", "%", "trend up", "estimated"):
+        assert word not in card.split("export default")[1], word
+    cockpit = _read(_FRONTEND / "components" / "CommandCenter.tsx")
+    assert "{customer && !isDemo() && <ThisWeek onGo=" in cockpit
+
+
+def test_the_same_lead_with_less_written_beside_it_is_not_added_twice(two_customers):
+    """Found in the real page: a sheet repeated a cafe with its e-mail but
+    without its phone, and the row was offered as a new lead."""
+    from app.core import lead_import
+    client, alice, _ = two_customers
+    sheet = ("Name,Email,Phone\n"
+             "Harbour Cafe,hello@harbourcafe.example,+44 20 7946 0001\n"
+             "Harbour Cafe,HELLO@harbourcafe.example,\n"
+             "harbour cafe,,+442079460001\n"
+             # Another business at the same address, and the same name with
+             # nothing in common, are different leads.
+             "Harbour Books,hello@harbourcafe.example,\n"
+             "Harbour Cafe,orders@harbourcafe.example,\n")
+    seen = _import(client, alice, sheet).json()
+    assert (seen["new"], seen["repeated_in_file"]) == (3, 2)
+    assert _import(client, alice, sheet, commit=True).json()["created"] == 3
+    again = _import(client, alice, "Name,Phone\nHarbour Cafe,+44 (20) 7946-0001\n").json()
+    assert (again["new"], again["already_present"]) == (0, 1)
+    # A short number, a year or a house number is not a phone to match on.
+    assert lead_import.ways("Unit 12, 2024") == frozenset()
+    assert lead_import.ways("a@b.example / +44 20 7946 0001") == {"a@b.example", "442079460001"}
+
+
+def test_the_advice_under_a_tragedy_never_suggests_a_post(monkeypatch):
+    """Found in the real page: the panel said "No post on this" and, on the
+    line below, "a short post taking a position on this shows expertise"."""
+    from app.core import clients
+    from app.engines import client_news, news
+    monkeypatch.setattr(clients, "get", lambda cid: {
+        "business_name": "Lahore Bakery", "industry": "bakery", "city": "Lahore"})
+    monkeypatch.setattr(news, "fetch_headlines", lambda q, limit=4: (
+        [{"title": "Lahore Bakery fire leaves two dead", "link": "https://example.org/a"}]
+        if "Lahore Bakery" in q else
+        [{"title": "Incendio en una panadería deja tres heridos", "link": "https://example.org/b"},
+         {"title": "Bakeries fired up about sourdough revival", "link": "https://example.org/c"}]))
+    try:
+        snap = client_news.check_client("c-advice")
+    finally:
+        client_news.forget("c-advice")
+    kinds = {i["kind"] for i in snap["items"]}
+    assert "brand" in kinds and kinds - {"brand"}
+    for item in snap["items"]:
+        says_post = any(p in item["angle"] for p in ("is a post", "A short post", "Posting about"))
+        assert says_post != item["sensitive"], item
+        if item["sensitive"]:
+            assert "not something to post about" in item["angle"]
+        if item["kind"] == "brand":
+            assert 'Names "Lahore Bakery"' in item["angle"]

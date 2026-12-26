@@ -36,6 +36,7 @@ LIMITS: dict[str, tuple[int, int]] = {
     "checkout": (20, 3600),     # each one opens a transaction at the processor
     "news": (30, 3600),         # a subscriber's on-demand news check
     "export": (6, 3600),        # a full copy of an account's data
+    "import": (10, 3600),       # each one can add hundreds of leads
 }
 
 # Can be switched off for tests: a suite that creates dozens of accounts would

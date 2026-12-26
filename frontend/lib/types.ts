@@ -339,6 +339,20 @@ export interface FunnelStage {
   dropped: number;
 }
 
+/** What a spreadsheet file would add to the pipeline, or did add. */
+export interface LeadImportResult {
+  total_rows: number;
+  new: number;
+  already_present: number;
+  repeated_in_file: number;
+  no_name: number;
+  columns_read: string[];
+  columns_ignored: string[];
+  sample: { name: string; contact: string; source: string; status: string }[];
+  committed: boolean;
+  created: number;
+}
+
 export interface LeadsState {
   items: Lead[];
   counts: Record<string, number>;

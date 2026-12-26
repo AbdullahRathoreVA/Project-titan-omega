@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Optional
 
-from ..core import events
+from ..core import events, sensitive_news
 from . import news
 
 # Every three hours: day-old news isn't worth posting about, and each client
@@ -52,12 +52,21 @@ def _queries(rec: dict) -> list:
     return out
 
 
-def _angle(kind: str, title: str, business: str) -> str:
+def _angle(kind: str, title: str, business: str, sensitive: bool = False) -> str:
     """Why this headline matters to this business, in one line.
 
     Template-based so it works without an LLM, and so it never gets the client's
-    own trade wrong.
+    own trade wrong. A headline about people being hurt is never described
+    as something to post about.
     """
+    if sensitive and kind == "brand":
+        return (f'Names "{business}". Check it is about this business - another '
+                f"one can share the name. It is about people being hurt, so "
+                f"it is not something to post about.")
+    if sensitive:
+        return ("About people being hurt. Worth knowing for your trade or your "
+                "city, and not something to post about: Titan will not draft "
+                "a post on it.")
     if kind == "brand":
         # The search matches the name, not the business: a bakery in another
         # country can share it. Say what was matched and let a person decide.
@@ -89,13 +98,17 @@ def check_client(client_id: str, rec: Optional[dict] = None) -> dict:
                 if not title or title.lower() in seen:
                     continue
                 seen.add(title.lower())
+                # About people being hurt, in any of the languages Titan
+                # writes in: shown, but never offered as a post.
+                sensitive = sensitive_news.is_sensitive(title)
                 items.append({
                     "kind": kind,
                     "title": title[:220],
                     "url": h.get("link") or h.get("url") or "",
                     "source": h.get("source") or "",
                     "published": h.get("published") or "",
-                    "angle": _angle(kind, title, business),
+                    "angle": _angle(kind, title, business, sensitive),
+                    "sensitive": sensitive,
                 })
         except Exception:
             continue          # one failed query shouldn't lose the others

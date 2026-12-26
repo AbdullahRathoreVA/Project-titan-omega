@@ -2072,6 +2072,67 @@ def account_first_steps(x_account_token: Optional[str] = Header(None)) -> dict:
             "total": len(steps)}
 
 
+def _since(rows, cutoff, *stamps: str) -> int:
+    """How many of these rows were written at or after `cutoff`. A row with
+    no date that reads as one can't be placed in a week, so it isn't counted.
+
+    `stamps` names the date fields to read (`created_at` when none is given);
+    a row counts when any of them falls inside the window.
+    """
+    count = 0
+    for row in rows:
+        for field in stamps or ("created_at",):
+            stamp = (row or {}).get(field)
+            try:
+                when = stamp if isinstance(stamp, datetime) else datetime.fromisoformat(
+                    str(stamp).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=cutoff.tzinfo)
+            if when >= cutoff:
+                count += 1
+                break
+    return count
+
+
+THIS_WEEK_DAYS = 7
+
+
+@router.get("/account/this-week", tags=["billing"])
+def account_this_week(x_account_token: Optional[str] = Header(None)) -> dict:
+    """What the subscriber did in the last seven days, counted from the rows
+    they stored: leads added, posts queued, orders and expenses logged.
+
+    Counts only. No score, no trend and no estimate - a zero is a zero, and
+    the screen says "nothing yet" for it.
+    """
+    from datetime import timedelta, timezone
+    from ..core import billing, crm, workspaces
+    from ..store import founder_store
+    email = billing.resolve(x_account_token or "")
+    if not email:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=THIS_WEEK_DAYS)
+    if billing.is_demo(email):
+        # The demo is everybody's, so its rows are nobody's week.
+        return {"days": THIS_WEEK_DAYS, "since": cutoff.isoformat(),
+                "leads": None, "posts": None, "orders": None, "expenses": None}
+    ws = workspaces.for_account(email)
+    return {
+        "days": THIS_WEEK_DAYS,
+        "since": cutoff.isoformat(),
+        # One table with an owner on each row: only this account's rows. A
+        # lead from a file keeps the date its sheet gave it, so the day it
+        # was imported counts as well.
+        "leads": _since(crm.visible_to(founder_store().leads, email), cutoff,
+                        "created_at", "imported_at"),
+        "posts": _since(ws.posts.values(), cutoff),
+        "orders": _since(ws.revenue_entries, cutoff),
+        "expenses": _since(ws.expenses, cutoff),
+    }
+
+
 @router.get("/account/export", tags=["billing"])
 def account_export(x_account_token: Optional[str] = Header(None)):
     """Everything Titan holds for this account, as one JSON file.

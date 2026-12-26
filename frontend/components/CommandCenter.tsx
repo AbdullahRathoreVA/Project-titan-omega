@@ -66,6 +66,7 @@ import { MyCustomers } from "./MyCustomers";
 import { AICity } from "./AICity";
 import { BootSequence } from "./BootSequence";
 import FirstSteps from "./FirstSteps";
+import ThisWeek from "./ThisWeek";
 import { KnowledgeGraph } from "./KnowledgeGraph";
 import { MissionControl } from "./MissionControl";
 import { ProgressStrip } from "./ProgressStrip";
@@ -677,6 +678,9 @@ export function CommandCenter({
 
           {view === "dashboard" && (
           <>
+          {/* What they saved in the last seven days: counts only. */}
+          {customer && !isDemo() && <ThisWeek onGo={(v) => setView(v as typeof view)} />}
+
           {/* 3D core + Next post */}
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
             <section className="panel relative h-[380px] overflow-hidden">

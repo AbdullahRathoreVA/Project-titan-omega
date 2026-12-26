@@ -13,7 +13,6 @@ import asyncio
 import json
 import os
 import random
-import re
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -323,15 +322,8 @@ _HEADLINE_RULES = (
 
 # News nobody should sell on. Checked in code, before any AI call, because a
 # model asked for a caption writes one: given a fatal accident it produced a
-# cheerful invitation to "stop by". Refusing a harmless headline now and then
-# costs a click; the other mistake costs a business its name.
-_SENSITIVE_NEWS = re.compile(
-    r"\b(kill(s|ed|ing)?|die[sd]?|dead|deaths?|fatal\w*|injur\w*|wound\w*|"
-    r"explo\w*|blast|fires?|crash\w*|shoot\w*|shot|murder\w*|attack\w*|"
-    r"stabb\w*|rape\w*|abus\w*|suicide|flood\w*|earthquake|traged\w*|"
-    r"victims?|funeral|war|bomb\w*|terror\w*|kidnap\w*|drown\w*|"
-    r"outbreak|poison\w*)\b", re.I)
-
+# cheerful invitation to "stop by". The words, in the twelve languages Titan
+# writes in, are in core/sensitive_news.py.
 SENSITIVE_NEWS_NOTE = (
     "This headline is about people being hurt, so Titan will not write a "
     "post that promotes your business on it. If you want to say something "
@@ -339,7 +331,8 @@ SENSITIVE_NEWS_NOTE = (
 
 
 def sensitive_news(headline: str) -> bool:
-    return bool(_SENSITIVE_NEWS.search(headline or ""))
+    from ..core import sensitive_news as lexicon
+    return lexicon.is_sensitive(headline)
 
 
 def _subscriber_next_post(businesses: list, topic: str, lang: str, store: Store,
