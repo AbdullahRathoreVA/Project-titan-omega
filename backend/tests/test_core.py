@@ -642,7 +642,7 @@ def test_brand_mentions_sort_first_because_they_are_time_critical():
     from app.engines import client_news
     import unittest.mock as mock
 
-    def fake(query, limit=4):
+    def fake(query, limit=4, edition=None):
         kind = "brand" if query.startswith('"') else "other"
         return [{"title": f"{kind}-{query}-{i}", "link": "https://x.example"}
                 for i in range(2)]
@@ -663,7 +663,7 @@ def test_one_dead_query_does_not_lose_the_others():
     from app.engines import client_news
     import unittest.mock as mock
 
-    def flaky(query, limit=4):
+    def flaky(query, limit=4, edition=None):
         if query.startswith('"'):
             raise RuntimeError("news source down")
         return [{"title": f"ok-{query}", "link": "https://x.example"}]

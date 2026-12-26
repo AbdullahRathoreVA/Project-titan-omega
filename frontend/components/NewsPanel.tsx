@@ -20,6 +20,8 @@ type Item = {
 type Snapshot = {
   ok?: boolean; error?: string; business?: string;
   checked_at?: number; items?: Item[]; brand_mentions?: number;
+  /** The Google News editions asked, e.g. "France, in French". */
+  searched?: string[];
 };
 
 const KIND: Record<string, { label: string; cls: string }> = {
@@ -213,7 +215,7 @@ export default function NewsPanel({ clientId, business }: { clientId: string; bu
       </ul>
 
       <p className="mt-2 text-[10px] text-slate-600">
-        From Google News. Titan posts nothing by itself: a headline only becomes a post after you approve the draft.
+        From Google News{snap?.searched?.length ? ` for ${snap.searched.join(" and ")}` : ""}. Titan posts nothing by itself: a headline only becomes a post after you approve the draft.
       </p>
     </div>
   );

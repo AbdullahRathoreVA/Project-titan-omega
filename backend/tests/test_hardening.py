@@ -1013,7 +1013,7 @@ def test_scheduling_a_post_writes_it_down_at_once():
     assert "persistence.save(STORE)" in approve.split("\n@router", 1)[0]
 
 
-def _headlines(query, limit=4):
+def _headlines(query, limit=4, edition=None):
     return [{"title": f"News about {query}", "link": "https://news.example/a",
              "source": "Example Times", "published": "today"}]
 
@@ -1664,7 +1664,7 @@ def test_the_news_watch_marks_a_tragedy_and_the_panel_offers_no_post(monkeypatch
     from app.engines import client_news, news
     monkeypatch.setattr(clients, "get", lambda cid: {
         "business_name": "Lahore Bakery", "industry": "bakery", "city": "Lahore"})
-    monkeypatch.setattr(news, "fetch_headlines", lambda q, limit=4: [
+    monkeypatch.setattr(news, "fetch_headlines", lambda q, limit=4, edition=None: [
         {"title": "مارکیٹ میں آتشزدگی سے دکاندار ہلاک", "link": "https://example.org/a"},
         {"title": "بیکری نے نئی شاخ کھول لی", "link": "https://example.org/b"}])
     try:
@@ -1781,7 +1781,7 @@ def test_the_advice_under_a_tragedy_never_suggests_a_post(monkeypatch):
     from app.engines import client_news, news
     monkeypatch.setattr(clients, "get", lambda cid: {
         "business_name": "Lahore Bakery", "industry": "bakery", "city": "Lahore"})
-    monkeypatch.setattr(news, "fetch_headlines", lambda q, limit=4: (
+    monkeypatch.setattr(news, "fetch_headlines", lambda q, limit=4, edition=None: (
         [{"title": "Lahore Bakery fire leaves two dead", "link": "https://example.org/a"}]
         if "Lahore Bakery" in q else
         [{"title": "Incendio en una panadería deja tres heridos", "link": "https://example.org/b"},
@@ -1799,3 +1799,276 @@ def test_the_advice_under_a_tragedy_never_suggests_a_post(monkeypatch):
             assert "not something to post about" in item["angle"]
         if item["kind"] == "brand":
             assert 'Names "Lahore Bakery"' in item["angle"]
+
+
+# --- the news watch reads the papers of the business's own country ---------
+#
+# Every search went to the American edition of Google News, so a bakery in
+# Lyon was shown American papers and the eleven word lists that aren't
+# English never met a headline.
+
+def _capture_feed(monkeypatch):
+    """Stand in for the network: note each address asked, answer one item."""
+    import httpx
+    asked = []
+
+    class _Answer:
+        status_code = 200
+        content = (b"<rss><channel><item><title>A bakery opens - The Paper</title>"
+                   b"<link>https://example.org/a</link><pubDate>today</pubDate>"
+                   b"</item></channel></rss>")
+
+    class _Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, url):
+            asked.append(url)
+            return _Answer()
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+    return asked
+
+
+def test_a_country_picks_its_own_edition_however_it_is_typed():
+    from app.engines import news
+    expected = {
+        "France": "FR:fr", "Germany": "DE:de", "  germany ": "DE:de",
+        "DEUTSCHLAND": "DE:de", "Austria": "AT:de", "Switzerland": "CH:de",
+        "Spain": "ES:es", "España": "ES:es", "United Kingdom": "GB:en",
+        "United  States": "US:en", "Turkey": "TR:tr", "Brazil": "BR:pt-419",
+        "Japan": "JP:ja", "Saudi Arabia": "SA:ar", "de": "DE:de",
+        # Google publishes no Urdu edition: Pakistan's papers, in English.
+        "Pakistan": "PK:en",
+    }
+    for country, ceid in expected.items():
+        assert news.edition_for(country).ceid == ceid, country
+    assert news.edition_for("France").label == "France, in French"
+    assert news.feed_url("boulangerie Lyon", news.edition_for("France")).endswith(
+        "?q=boulangerie%20Lyon&hl=fr&gl=FR&ceid=FR:fr")
+
+
+def test_a_search_with_no_country_goes_where_it_always_went(monkeypatch):
+    """Growth Studio, the Telegram bot and the founder's own research pass
+    no edition, and a business in a country with no edition gets the same."""
+    from app.engines import news
+    for country in ("", None, "Narnia", "Kenya"):
+        assert news.edition_for(country) is news.DEFAULT, country
+    asked = _capture_feed(monkeypatch)
+    got = news.fetch_headlines("bakery", 3)
+    assert asked == ["https://news.google.com/rss/search?q=bakery"
+                     "&hl=en-US&gl=US&ceid=US:en"]
+    assert got == [{"title": "A bakery opens - The Paper",
+                    "link": "https://example.org/a", "published": "today"}]
+
+
+def test_fetch_sends_the_search_to_the_edition_it_is_given(monkeypatch):
+    from app.engines import news
+    asked = _capture_feed(monkeypatch)
+    news.fetch_headlines("Bäckerei Wien", 4, edition=news.edition_for("Austria"))
+    assert len(asked) == 1
+    assert asked[0].endswith("&hl=de&gl=AT&ceid=AT:de")
+    assert "q=B%C3%A4ckerei%20Wien" in asked[0]
+
+
+def test_india_is_asked_in_hindi_only_for_a_trade_typed_in_hindi():
+    from app.engines import news
+    assert news.edition_for("India", "bakery Delhi").ceid == "IN:en"
+    assert news.edition_for("India", "बेकरी दिल्ली").ceid == "IN:hi"
+    assert news.edition_for("India").ceid == "IN:en"
+    # Devanagari typed by a business somewhere else changes nothing.
+    assert news.edition_for("Germany", "बेकरी").ceid == "DE:de"
+
+
+def _all_editions():
+    """Every edition a search can be sent to."""
+    from app.engines import news
+    return tuple(news._EDITIONS.values()) + (news._HINDI,)
+
+
+def test_every_edition_is_a_country_and_a_language_that_belong_together():
+    from app.engines import news
+    all_of_them = _all_editions()
+    assert len({e.ceid for e in all_of_them}) == len(all_of_them)
+    assert len({e.label for e in all_of_them}) == len(all_of_them)
+    for e in all_of_them:
+        assert e.ceid.startswith(e.gl + ":"), e
+        assert e.hl.split("-")[0] == e.language, e
+        assert e.label.count(", in ") == 1, e
+    for name, code in news._COUNTRIES.items():
+        assert name == name.casefold().strip()
+        assert code in news._EDITIONS, name
+
+
+def _watch(monkeypatch, record, cid):
+    """Run the watch for one business; return (snapshot, editions asked)."""
+    from app.core import clients
+    from app.engines import client_news, news
+    monkeypatch.setattr(clients, "get", lambda _cid: record)
+    went = []
+
+    def fake(query, limit=4, edition=None):
+        went.append((query, edition))
+        return [{"title": f"News about {query}", "link": "https://example.org/a"}]
+
+    monkeypatch.setattr(news, "fetch_headlines", fake)
+    try:
+        return client_news.check_client(cid), went
+    finally:
+        client_news.forget(cid)
+
+
+def test_the_news_watch_asks_the_papers_of_the_business_s_own_country(monkeypatch):
+    snap, went = _watch(monkeypatch, {
+        "business_name": "Maison Levain", "industry": "boulangerie",
+        "city": "Lyon", "country": "France"}, "c-fr")
+    assert [q for q, _ in went] == ['"Maison Levain"', "boulangerie", "boulangerie Lyon"]
+    assert [e.ceid for _, e in went] == ["FR:fr"] * 3
+    assert snap["searched"] == ["France, in French"]
+
+    # No country on the record: the search it always was, and said so.
+    snap, went = _watch(monkeypatch, {
+        "business_name": "Corner Bakery", "industry": "bakery"}, "c-none")
+    assert [e.ceid for _, e in went] == ["US:en"] * 2
+    assert snap["searched"] == ["United States, in English"]
+
+    # One business, two editions: each is named once, in the order asked.
+    snap, went = _watch(monkeypatch, {
+        "business_name": "Delhi Bakes", "industry": "बेकरी",
+        "city": "दिल्ली", "country": "India"}, "c-in")
+    assert [e.ceid for _, e in went] == ["IN:en", "IN:hi", "IN:hi"]
+    assert snap["searched"] == ["India, in English", "India, in Hindi"]
+
+
+def test_no_search_goes_where_the_tragedy_check_cannot_read(monkeypatch):
+    """Google has an Italian and a Dutch edition and the check has no Italian
+    or Dutch list. A headline from there about people being hurt would
+    arrive with a draft button, so those businesses keep the English search."""
+    from app.core import sensitive_news
+    from app.engines import client_news, news
+    readable = set(sensitive_news.languages())
+    unread = [e for e in _all_editions() if e.language not in readable]
+    assert {e.gl for e in unread} >= {"IT", "NL"}
+    for e in _all_editions():
+        got = client_news._edition({"country": e.gl}, "")
+        assert got.language in readable, e
+        assert got is (news.DEFAULT if e in unread else news.edition_for(e.gl)), e
+    snap, went = _watch(monkeypatch, {
+        "business_name": "Forno Rossi", "industry": "panetteria",
+        "country": "Italy"}, "c-it")
+    assert [e.ceid for _, e in went] == ["US:en"] * 2
+    assert snap["searched"] == ["United States, in English"]
+
+
+# Headlines the papers really printed, found by searching each edition for
+# trouble on purpose (26 Dec 2026). Every one was let through by the first
+# lists, which had the dictionary's word for a fire and not the paper's.
+_PRINTED = {
+    "en": ["St-Laurent bakery targeted by arson two nights in a row",
+           "Blame game: Four shops gutted in I-10 market",
+           "Toll rises in Pakistan sectarian riot"],
+    "fr": ["Feu dans une boulangerie à Cherbourg : la Ville va mettre un chalet à sa disposition",
+           "Une boulangerie prend feu en pleine nuit au sud de Toulouse, deux personnes secourues",
+           "Un chauffage de terrasse se renverse, les clients d'un restaurant gravement brûlés",
+           "Vaucluse. Une boulangerie incendiée cours de la République"],
+    "de": ["Nach Dachstuhlbrand von Portaner Bäckerei: Wie es nun weitergeht",
+           "Nach Brandanschlag auf türkische Bäckerei: Besitzer lassen sich nicht unterkriegen",
+           "Dehnfuge zwischen Neubau und Bäckereigebäude steht in Flammen",
+           "Verpuffung in Restaurant: Kellnerin erleidet schwere Verbrennungen",
+           "Nächtliche Raserei durch Ort: Mann (27) kracht mit Golf GTI in Restaurant-Fassade",
+           "Verfolgungsjagd in Dortmund: Sportwagen rast in Restaurant",
+           "Reinigungsmittel statt Schnaps getrunken? Restaurantbesucherin wohl im künstlichen Koma"],
+    "es": ["Arde la nave de la panadería Los Manzanos en el polígono de Ágreda",
+           "Se incendió el techo de una panadería en Navidad y sospechan del uso de pirotecnia",
+           "Tres intoxicados por la mala combustión de un horno en una panadería",
+           "La pirotecnia le prendió fuego el techo a una panadería en Santa Lucía"],
+    "pt": ["Funcionário apaga com extintor fogo em câmara fria de padaria em Criciúma"],
+    "tr": ["Elazığ'da fırın alevlere teslim oldu",
+           "Arnavutköy'de korkunç kaza! Otomobil taklalar atarak restorana böyle girdi",
+           "İzmit'te fırını kurşunlayanlar hakkında sıcak gelişme!",
+           "Niğde'de otomobil tırla çarpışıp direğe çarptı"],
+    "ru": ["В субботу в Мариуполе на хлебозаводе сгорела пекарня",
+           "В Рязани загорелась пекарня",
+           "Пекарня горела в Талдыкоргане, пострадал работник",
+           "18-летнего официанта обнаружили мертвым в нижегородском ресторане",
+           "Сотрудники МЧС спасли ребенка из огня в Алматы"],
+    "hi": ["सोइबुग में हकनी बेकरी मैन्युफैक्चरिंग यूनिट में लगी आग",
+           "कपड़े की दुकान-बेकरी में आग: खरगोन में लाखों का सामान जला",
+           "बेकरी में गैस लीक होने से 5 लोग बेहोश, अस्पताल में कराया भर्ती",
+           "दिल्ली: अग्निकांड वाले होटल पर बड़ा खुलासा"],
+    "ar": ["بسبب خلافات الجيرة.. حبس المتهم بإضرام النيران داخل مخبز بعزبة الهجانة",
+           "العثور على صاحب مطعم شهير متوفياً داخل منزله في السليمانية",
+           "7 حالات اختناق وسط النيران.. لحظات ذعر داخل مطعم شهير بالعجوزة"],
+    "zh": ["长春一餐厅爆燃致17死3伤 初判为液化气罐泄漏引发",
+           "动新闻｜装修餐厅突失火 6人命丧火海",
+           "马德里某华人百元店爆燃 老板被烧伤",
+           "海南海口装修中餐厅火警 最少至6死3伤",
+           "面包店因数十名学生住院而暂时停业",
+           # Nothing in this one but the count says anyone was hurt.
+           "违规动火，6死3伤！事故调查报告公布"],
+}
+
+# The same words where they mean nothing of the kind.
+_PRINTED_FINE = [
+    "Pizza au feu de bois : la nouvelle carte de la boulangerie",
+    "La crème brûlée de la maison primée au concours",
+    "Cocina a fuego lento: el nuevo menú del restaurante",
+    "Picanha na brasa: restaurante aposta no fogo de chão",
+    "Bakery chain announces rebrand ahead of spring launch",
+    "Firebrand chef opens second bakery",
+    "New blazer collection arrives in stores",
+    "Fırın bu yıl ödül kazandı, kazancını ikiye katladı",
+    "Загорелые туристы вернулись в кафе на набережной",
+    "这家面包店爆火 周末排队两小时",
+    "وزارة التموين تعلن توفير الخبز المدعم قبل العيد",
+]
+
+
+def test_headlines_the_papers_really_printed_get_no_post():
+    from app.core import sensitive_news
+    for code, headlines in _PRINTED.items():
+        for headline in headlines:
+            assert sensitive_news.is_sensitive(headline), (code, headline)
+    for headline in _PRINTED_FINE:
+        assert not sensitive_news.hits(headline), (headline, sensitive_news.hits(headline))
+
+
+def test_a_headline_from_a_german_edition_is_read_as_german(monkeypatch):
+    """Both came from the German and Austrian editions. The first has no
+    other German word in it to go by; the second was refused for its "die"."""
+    from app.core import sensitive_news
+    fire = "Brand in Eisbergen"
+    open_on_christmas = ("Weihnachten à la Carte: 9 Wiener Restaurants, "
+                         "die am Heiligen Abend offen haben")
+    assert sensitive_news.is_sensitive(fire, "de")
+    assert not sensitive_news.is_sensitive(fire)          # a marketer's word
+    assert not sensitive_news.is_sensitive(open_on_christmas, "de")
+    # An English edition is not told anything it would not have guessed.
+    assert sensitive_news.is_sensitive("Two die in bakery fire", "en")
+    assert sensitive_news.hits(fire, "fr") == sensitive_news.hits(fire)
+
+    from app.core import clients
+    from app.engines import client_news, news
+    monkeypatch.setattr(clients, "get", lambda cid: {
+        "business_name": "", "industry": "Bäckerei", "country": "Germany"})
+    monkeypatch.setattr(news, "fetch_headlines", lambda q, limit=4, edition=None: [
+        {"title": fire, "link": "https://example.org/a"},
+        {"title": open_on_christmas, "link": "https://example.org/b"}])
+    try:
+        snap = client_news.check_client("c-de")
+    finally:
+        client_news.forget("c-de")
+    assert {i["title"]: i["sensitive"] for i in snap["items"]} == {
+        fire: True, open_on_christmas: False}
+
+
+def test_the_news_panel_says_which_country_s_papers_were_searched():
+    panel = _read(_FRONTEND / "components" / "NewsPanel.tsx")
+    assert "searched?: string[];" in panel
+    assert 'From Google News{snap?.searched?.length ? ` for ${snap.searched.join(" and ")}` : ""}.' in panel

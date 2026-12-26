@@ -24,6 +24,13 @@ left out or fenced, each with the headline that showed why:
   * Hindi "अमृत" contains "मृत" (dead), Urdu "تلاش" (search) contains "لاش"
     (corpse), Japanese "殺到" (a rush of orders) and Chinese "秒杀" (a flash
     sale) are written with the character for killing.
+
+The first lists were written from a dictionary. Once the news watch read
+each country's own papers they were run on real headlines, searched for
+trouble on purpose, and let a fire through in most languages: papers write
+"arde la panadería", "prend feu", "сгорела", "लगी आग", "6死3伤", none of
+which is the dictionary's word for a fire. Those are in now, each beside
+the headline it came from. It is still a word list and it will still miss.
 """
 
 from __future__ import annotations
@@ -99,14 +106,23 @@ _PATTERNS: dict = {
         r"stabb\w*|rape(?!seed)\w*|abus\w*|suicide|flood\w*|earthquake|traged\w*|"
         r"victims?|funeral|"
         r"bomb(?!ay\b)(?!as?\s+de\s+(?:calor|agua|água|gasolina|combust\w+|vac[ií]o|vácuo|insulina)\b)\w*|"
-        r"terror\w*|kidnap\w*|drown\w*|outbreak|poison\w*)\b")],
+        r"terror\w*|kidnap\w*|drown\w*|outbreak|poison\w*|"
+        # From the papers themselves: a bakery "targeted by arson", shops
+        # "gutted", a "riot", a "blaze" (a blazer is a jacket).
+        r"arson\w*|gutted|riots?|rioting|blazes?|collisions?|militants?|"
+        r"hospitali[sz]ed|unconscious)\b")],
     "es": [_words(
         _LATIN, "muert*", "muere", "mueren", "murió", "murieron", "fallec*",
         "mató", "mataron", "asesin*", "herido", "heridos", "herida", "heridas",
         "incendio*", "tiroteo*", "balacera*", "apuñal*", "violada", "violado",
         "inundaci*", "terremoto*", "sismo", "víctima*", "secuestr*", "ahogad*",
         "envenen*", "brote de", "epidemia*", "accidente*", "guerra*",
-        "atentado*", "masacre*", "mortal", "mortales", "ataque*")],
+        "atentado*", "masacre*", "mortal", "mortales", "ataque*",
+        # How the Spanish papers say a bakery burned: "arde la panadería",
+        # "se incendió el techo", "tres intoxicados por humo".
+        "arde", "ardió", "ardiendo", "incendi*", "intoxicad*"),
+        # "a fuego lento" is how a stew is cooked.
+        _raw(r"(?<!\w)(?<!a )(?<!al )fuego(?!\w)(?!\s+lento)")],
     "pt": [
         _words(
             _LATIN, "morto", "mortos", "morta", "mortas", "morreu", "morrem",
@@ -114,7 +130,11 @@ _PATTERNS: dict = {
             "incêndio*", "tiroteio*", "homicíd*", "homicid*", "esfaque*",
             "estupr*", "enchente*", "inundaç*", "inundac*", "tragédia*",
             "vítima*", "velório*", "sequestr*", "afogad*", "acidente*",
-            "massacre*", "surto de"),
+            "massacre*", "surto de", "em chamas"),
+        # "fogo em câmara fria de padaria". Fogo de Chão is a steakhouse and
+        # meat is grilled "no fogo".
+        _raw(r"(?<!\w)(?<!no )(?<!ao )fogo(?!\w)"
+             r"(?!\s+(?:de\s+ch[aã]o|brando|baixo|alto|lento))"),
         # The same spelling as the French, so the same fence: "morte-saison".
         _raw(r"(?<!\w)mortes?(?![\w-])"),
     ],
@@ -126,7 +146,15 @@ _PATTERNS: dict = {
             "viol", "viols", "inondation*", "séisme*", "tremblement de terre",
             "tragédie*", "victime*", "obsèques", "funérailles", "guerre*",
             "enlèvement*", "noyade*", "noyé*", "empoisonn*", "épidémie*",
-            "mortel*", "agression*"),
+            "mortel*", "agression*",
+            # "Feu dans une boulangerie", "une boulangerie prend feu". Not
+            # the bare word: bread is baked "au feu de bois".
+            "prend feu", "prennent feu", "pris feu", "prendre feu", "en feu",
+            "feu dans", "le feu prend", "par un feu", "coup de feu",
+            "coups de feu", "incendié*", "en cendres", "évacué*", "secouru*",
+            "brûlure*", "percute", "percuté*"),
+        # Customers "gravement brûlés"; a "crème brûlée" is a dessert.
+        _raw(r"(?<!cr[eè]me )(?<!\w)br[uû]l[eé](?:e|s|es)?(?!\w)"),
         # "morte-saison" is the off season, which shops write about.
         _raw(r"(?<!\w)mortes?(?![\w-])"),
     ],
@@ -142,14 +170,27 @@ _PATTERNS: dict = {
         "überschwemmung*", "erdbeben*", "tragödie*", "opfer", "todesopfer*",
         "beerdigung*", "beisetzung*", "trauerfeier*", "krieg", "kriege",
         "krieges", "kriegs*", "entführ*", "ertrunken*", "ertrank*",
-        "ertrinken*", "vergift*", "seuche*", "amok*", "leiche", "leichen")],
+        "ertrinken*", "vergift*", "seuche*", "amok*", "leiche", "leichen",
+        "flammen", "brandanschlag*", "verbrennung*",
+        # A car through the shop front: "rast in Restaurant", "kracht mit
+        # Golf GTI in Restaurant-Fassade", a guest "im künstlichen Koma".
+        "rast in", "raste in", "kracht in", "kracht mit", "krachte in",
+        "koma", "verfolgungsjagd*"),
+        # A fire is named by what burned: Kellerbrand, Zimmerbrand,
+        # Dachstuhlbrand. An English "rebrand" is too short to match and a
+        # "firebrand" is fenced.
+        _raw(r"(?<!\w)(?!fire)\w{4,}brand(?:es|s)?(?!\w)")],
     "tr": [_words(
         _LATIN, "öldü*", "ölü", "ölüm*", "ölen", "hayatını kaybet*",
         "can verdi", "can kaybı", "yaralı*", "yaralan*", "patlama*",
         "yangın*", "kazası*", "kazada", "saldırı*", "cinayet*", "intihar*",
         "deprem*", "sel felaket*", "sel baskın*", "selde", "savaş*", "terör*",
         "tecavüz*", "kaçırıldı", "fidye", "boğul*", "zehirlen*", "cenaze*",
-        "şehit*", "facia*", "katliam*")],
+        "şehit*", "facia*", "katliam*",
+        # "korkunç kaza", "alevlere teslim oldu", "fırını kurşunlayanlar".
+        # Only the whole word "kaza": "kazandı" is "won" and "kazanç" profit.
+        "kaza", "kazalar*", "kazaya", "kazayı", "alevler*", "alev aldı",
+        "kurşunla*", "çarpış*", "takla at*")],
     "ru": [
         _words(
             _LATIN, "погиб*", "гибел*", "смерт*", "умер", "умерла", "умерли",
@@ -157,7 +198,12 @@ _PATTERNS: dict = {
             "крушени*", "стрельб*", "теракт*", "террор*", "нападени*",
             "жертв*", "наводнени*", "землетрясени*", "похорон*", "война",
             "войны", "войне", "войну", "войной", "бомб*", "самоубий*",
-            "изнасилован*", "похищен*", "утону*", "отравлен*", "трагеди*"),
+            "изнасилован*", "похищен*", "утону*", "отравлен*", "трагеди*",
+            # "сгорела пекарня", "пекарня загорелась", "есть пострадавший".
+            # Not "загорел*": "загорелые" are people with a tan.
+            "сгорел*", "загорелась", "загорелся", "загорелось", "загорелись",
+            "горел", "горела", "горело", "горели", "горит", "возгорани*",
+            "пострада*", "мертв*", "мёртв*", "из огня", "в огне"),
         # "взрывной рост" is explosive growth; a "взрыв" is an explosion.
         _raw(r"(?<!\w)взрыв(?!н)\w*"),
     ],
@@ -169,7 +215,10 @@ _PATTERNS: dict = {
         "हमलों*", "बलात्कार*", "दुष्कर्म*", "रेप", "बाढ़*", "भूकंप*", "त्रासदी*",
         "पीड़ित*", "अंतिम संस्कार", "युद्ध*", "बम", "आतंक*", "अपहरण*",
         "डूबने से", "डूबकर", "जहर*", "ज़हर*", "शव", "शवों", "निधन*", "लाश*",
-        "महामारी*", "नरसंहार*", "शहीद*", "जान गंवा*")],
+        "महामारी*", "नरसंहार*", "शहीद*", "जान गंवा*",
+        # The papers put the verb first: "बेकरी में लगी आग", "दुकान में आग".
+        "लगी आग", "में आग", "आग का", "भड़की आग", "आग भड़क*", "अग्निकांड*",
+        "झुलस*", "जलकर", "राख", "बेहोश*")],
     "ur": [
         _words(
             _URDU, "ہلاک*", "جاں بحق", "جان بحق", "جاںبحق", "موت", "اموات",
@@ -197,7 +246,11 @@ _PATTERNS: dict = {
         "ضحية*", "جنازة", "تشييع*", "حرب", "حروب", "قنبلة", "قنابل*",
         "إرهاب*", "اختطاف*", "غرق", "غرقا", "غريق*", "تسمم*", "وباء",
         "تفشي*", "موت", "جثة", "جثث", "جثمان*", "شهيد*", "شهداء*",
-        "استشهاد*", "مجزرة", "مذبحة", "دهس*")],
+        "استشهاد*", "مجزرة", "مذبحة", "دهس*",
+        # "إضرام النيران داخل مخبز", "حالات اختناق", "متوفياً داخل منزله".
+        # "توفي" ends there: "توفير" is supplying bread.
+        "نيران", "إضرام*", "اختناق*", "حروق", "متوفى", "متوفيا", "متوفية",
+        "توفي", "توفيت")],
     "zh": [
         _words(
             _ANYWHERE, "死亡", "身亡", "遇难", "遇難", "丧生", "喪生", "遇害",
@@ -209,7 +262,13 @@ _PATTERNS: dict = {
             "戰爭", "葬礼", "葬禮", "炸弹", "炸彈", "遗体", "遺體", "尸体",
             "屍體", "强奸", "強姦", "性侵", "瘟疫", "惨案", "慘案", "屠杀",
             "屠殺", "砍伤", "砍傷", "刺伤", "刺傷", "遇刺", "空难", "空難",
-            "矿难", "礦難", "交通事故", "地震", "洪水"),
+            "矿难", "礦難", "交通事故", "地震", "洪水",
+            # "餐厅爆燃致17死3伤", "老板被烧伤", "6人命丧火海". Not "大火"
+            # or "爆火": that is how a shop that went viral is described.
+            "烧伤", "燒傷", "火海", "失火", "火警", "爆燃", "撞亡", "坍塌",
+            "命丧", "命喪", "纵火", "縱火", "杀人", "烧毁", "燒毀", "住院"),
+        # "6死3伤": the count is written straight onto the word.
+        _raw(r"[0-9一二三四五六七八九十两兩]\s*人?[死伤傷]"),
         # "爆炸性增长" is explosive growth and "中毒性" is how a snack is
         # praised; a "爆炸" is an explosion and "中毒" a poisoning.
         _raw(r"爆炸(?![性式])|中毒(?!性)"),
@@ -261,11 +320,17 @@ def languages() -> tuple:
     return tuple(_PATTERNS)
 
 
-def hits(headline: str) -> set:
-    """Which languages' lists this headline trips. Empty for ordinary news."""
+def hits(headline: str, language: str = "") -> set:
+    """Which languages' lists this headline trips. Empty for ordinary news.
+
+    `language` is the language of the edition the headline came from, when
+    the caller knows it. Only German changes anything: "Brand in Eisbergen"
+    has no other German word in it to be recognised by, and "Restaurants,
+    die am Heiligen Abend offen haben" reads as an English "die" without it.
+    """
     headline = headline or ""
     folded = _fold(headline)
-    german = _reads_german(headline, folded)
+    german = language == "de" or _reads_german(headline, folded)
     found = set()
     for code, patterns in _PATTERNS.items():
         if any(p.search(folded) for p in patterns):
@@ -277,6 +342,6 @@ def hits(headline: str) -> set:
     return found
 
 
-def is_sensitive(headline: str) -> bool:
+def is_sensitive(headline: str, language: str = "") -> bool:
     """True for a headline about people being hurt, in any of the twelve."""
-    return bool(hits(headline))
+    return bool(hits(headline, language))

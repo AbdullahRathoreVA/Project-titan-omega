@@ -80,6 +80,20 @@ def _angle(kind: str, title: str, business: str, sensitive: bool = False) -> str
             "shows expertise without needing anything new to announce.")
 
 
+def _edition(rec: dict, query: str) -> "news.Edition":
+    """Where this search is sent: the news of the business's own country,
+    in that country's language.
+
+    Only an edition whose language the tragedy check reads is used. Without
+    that, a headline about people being hurt would arrive with a draft
+    button, in a language nothing here can refuse.
+    """
+    edition = news.edition_for(rec.get("country", ""), query)
+    if edition.language not in sensitive_news.languages():
+        return news.DEFAULT
+    return edition
+
+
 def check_client(client_id: str, rec: Optional[dict] = None) -> dict:
     """Run the three watches for one client. Never raises."""
     from ..core import clients
@@ -91,16 +105,20 @@ def check_client(client_id: str, rec: Optional[dict] = None) -> dict:
     business = rec.get("business_name", "")
     seen: set = set()
     items: list = []
+    searched: list = []
     for kind, query in _queries(rec):
+        edition = _edition(rec, query)
+        if edition.label not in searched:
+            searched.append(edition.label)
         try:
-            for h in news.fetch_headlines(query, limit=4):
+            for h in news.fetch_headlines(query, limit=4, edition=edition):
                 title = (h.get("title") or "").strip()
                 if not title or title.lower() in seen:
                     continue
                 seen.add(title.lower())
                 # About people being hurt, in any of the languages Titan
                 # writes in: shown, but never offered as a post.
-                sensitive = sensitive_news.is_sensitive(title)
+                sensitive = sensitive_news.is_sensitive(title, edition.language)
                 items.append({
                     "kind": kind,
                     "title": title[:220],
@@ -120,6 +138,9 @@ def check_client(client_id: str, rec: Optional[dict] = None) -> dict:
 
     snapshot = {"ok": True, "client_id": client_id, "business": business,
                 "checked_at": time.time(), "items": items,
+                # Which country's news was asked, in which language, so the
+                # screen can say it instead of leaving it to be assumed.
+                "searched": searched,
                 "brand_mentions": sum(1 for i in items if i["kind"] == "brand")}
     with _lock:
         _watch[client_id] = snapshot
