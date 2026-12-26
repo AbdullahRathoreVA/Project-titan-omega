@@ -3,6 +3,52 @@
 Notable changes, newest first. The full history is in `git log`; this starts
 where the product began taking payments.
 
+## 2026-12-26 (later)
+
+The news watch reads the papers of the business's own country.
+
+**Changed**
+
+- Every search went to the American edition of Google News, so a bakery in
+  Lyon was shown American papers. A business's searches now go to the
+  edition of the country on its record: France in French, Germany, Austria
+  and Switzerland in German, Spain and Mexico in Spanish, Brazil and
+  Portugal in Portuguese, Turkey, Russia, Japan, China, Taiwan and Hong
+  Kong in their own languages, Egypt, the Emirates and Saudi Arabia in
+  Arabic, and the United Kingdom, Ireland, Canada, Australia, India and
+  Pakistan in their own English-language papers. India is asked in Hindi
+  when the trade is typed in Hindi.
+- Google publishes no Urdu edition, so a business in Pakistan gets
+  Pakistan's English-language papers. A country with no edition, or no
+  country at all, keeps the search it had. Italy and the Netherlands keep it
+  too, although Google has editions for both: the tragedy check has no
+  Italian or Dutch list, and a headline it cannot read would arrive with a
+  "Draft a post" button.
+- The panel says which papers were searched: "From Google News for France,
+  in French."
+- Growth Studio's latest news, the Telegram bot and the founder's own
+  research search as before.
+
+**Fixed**
+
+- The tragedy check let fires through in most languages. Run on real
+  headlines for the first time, searched for bad news on purpose, it passed
+  "Feu dans une boulangerie", "Arde la panadería", "сгорела пекарня",
+  "बेकरी में लगी आग", "餐厅爆燃致17死3伤" and their like: the lists held
+  the dictionary's word for a fire and the papers use others. The words the
+  papers used are in, in ten of the twelve languages, each fenced where it
+  also means something ordinary (bread baked "au feu de bois", a "crème
+  brûlée", a stew "a fuego lento", a "rebrand", Turkish "kazandı"). Of
+  sixty headlines from a search for a bakery fire, the Spanish list let 11
+  through before and none after, the French 10 and 1 (the one is not about
+  a fire), the Hindi 26 and 3, the Turkish 5 and 2. It is still a word list
+  and still misses: a car driven into a café with nobody named as hurt, for
+  one.
+- A German headline is now read as German because it came from a German
+  edition, not because it happens to contain a word the check recognises.
+  "Brand in Eisbergen" was let through, and "Restaurants, die am Heiligen
+  Abend offen haben" was refused for an English "die".
+
 ## 2026-12-26
 
 Leads in from a file, the tragedy check in every language Titan writes in,
