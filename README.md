@@ -152,7 +152,7 @@ number. Setup: [docs/PAYMENTS.md](docs/PAYMENTS.md).
 
 ## Engineering
 
-- **801 backend tests**, run before every push, plus a mutation check
+- **843 backend tests**, run before every push, plus a mutation check
   (`python -m evaluation.mutation_check`) that deletes each guard in turn and
   fails if the suite still passes — a test that cannot fail protects nothing.
 - **Self-healing AI layer** — Groq → Gemini → OpenRouter with live model-catalog

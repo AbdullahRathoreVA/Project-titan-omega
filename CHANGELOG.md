@@ -3,6 +3,50 @@
 Notable changes, newest first. The full history is in `git log`; this starts
 where the product began taking payments.
 
+## 2026-12-26
+
+Leads in from a file, the tragedy check in every language Titan writes in,
+and a plain count of the week on the Dashboard.
+
+**Added**
+
+- Import on the Leads Pipeline, beside the CSV button. It reads the file the
+  CSV button writes and an ordinary sheet with a name column and an email,
+  phone or note beside it (comma, semicolon or tab; first and last name in
+  two columns is fine). Nothing is saved until you have seen the preview:
+  how many rows are new, how many are already in your list, how many repeat
+  inside the file, how many have no name, and which columns were not used.
+- A row counts as already there when the name matches and the contact is the
+  same, or the two share an email address or a phone number, however the
+  number is spaced. Importing the same file twice adds nothing.
+- A file over 200 KB or 500 rows, or with no name column, is refused whole
+  with the reason. Imports are limited to ten an hour, and a file that adds
+  nothing does not use one up. A cell the download wrote as text to stop a
+  formula comes back as it was typed. Status, the date added and a drafted
+  first message survive the round trip.
+- "This week" on the subscriber's Dashboard: leads added, posts queued,
+  orders logged and expenses logged in the last seven days. Each is a count
+  of rows the account saved. A zero reads "nothing yet". There is no score,
+  no trend and no estimate, and the demo account gets no counts.
+
+**Changed**
+
+- The check that stops a post being drafted on a headline about people
+  being hurt now reads twelve languages, the ones Titan writes posts in:
+  English, Urdu, Hindi, Arabic, Spanish, French, German, Chinese, Japanese,
+  Turkish, Portuguese and Russian. It is a word list, not understanding: it
+  catches the plain words for death, injury, fire, blast, attack and
+  disaster, and ordinary trade headlines in each language are tested to pass.
+- In the news list, such a headline is shown with "No post on this" in place
+  of the draft button, and the line under it no longer suggests posting
+  about it.
+
+**Fixed**
+
+- English "die" and "war" are German for "the" and "was", and German "Brand"
+  and "Tote" are an English label and bag. Each pair is read only in the
+  language the headline is written in.
+
 ## 2026-12-23 (later)
 
 The two gaps left over, and what a new subscriber meets first.
